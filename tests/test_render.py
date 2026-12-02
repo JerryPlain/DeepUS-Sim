@@ -44,3 +44,16 @@ def test_generator_shapes_and_checkpoint_roundtrip(tmp_path):
     torch.save({"G": model.G.state_dict(), "args": {"ngf": 8, "n_blocks": 1}}, tmp_path / "g.pt")
     out = NeuralRenderer(tmp_path / "g.pt", device="cpu").render_batch(np.random.rand(3, 32, 48))
     assert out.shape == (3, 32, 48) and out.min() >= 0 and out.max() <= 1
+
+
+def test_coupling_fills_the_air_gap_under_the_probe():
+    from deepussim.render.physics import couple_to_skin
+
+    support = np.ones((60, 20), bool)
+    sector = np.zeros((60, 20))
+    sector[10:] = 0.5                          # skin at row 10, air gap above
+    out = couple_to_skin(sector, support)
+    assert np.allclose(out, 0.5)
+    shadowed = render_display(sector, support=support)
+    coupled = render_display(out, support=support)
+    assert coupled[30:].mean() >= shadowed[30:].mean()

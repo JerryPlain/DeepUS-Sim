@@ -87,12 +87,35 @@ def bmode(intensity: np.ndarray, depth_mm: np.ndarray, params: PhysicsParams | N
     return np.clip((db + p.dynamic_range_db) / p.dynamic_range_db, 0.0, 1.0) * mask
 
 
+def couple_to_skin(sector: np.ndarray, support: np.ndarray, rel_threshold: float = 0.5) -> np.ndarray:
+    """Fill the air between the probe face and the skin with the first tissue value of each line.
+
+    A real probe indents the tissue and is acoustically coupled (gel), but a rigid CT slice keeps
+    an air gap under the edges of the curved face. Left as air, the skin becomes a near-total
+    reflector whose shadow stripes every scan line; filled, the beam enters the tissue directly.
+    """
+    img = np.array(sector, dtype=float, copy=True)
+    inside = img[support]
+    if inside.size == 0:
+        return img
+    tissue = (img > rel_threshold * np.median(inside)) & support     # half of typical tissue
+    for c in np.flatnonzero(tissue.any(axis=0)):
+        first = int(np.argmax(tissue[:, c]))
+        gap = support[:first, c]
+        img[:first, c][gap] = img[first, c]
+    return img
+
+
 def render_display(cbct_sector: np.ndarray, depth_mm: float = 93.0,
-                   params: PhysicsParams | None = None) -> np.ndarray:
+                   params: PhysicsParams | None = None, support: np.ndarray | None = None) -> np.ndarray:
     """Physics render of a CBCT sector on the US display grid.
 
     Rows of the display grid are used as the depth axis (``depth_mm`` spread over the image
-    height) -- a close approximation for a deep-apex convex probe.
+    height) -- a close approximation for a deep-apex convex probe. Pass the fan ``support`` to
+    couple the probe to the skin (:func:`couple_to_skin`) and to keep the output inside the fan.
     """
     sector = np.asarray(cbct_sector, dtype=float)
-    return bmode(sector, np.linspace(0.0, depth_mm, sector.shape[0]), params)
+    if support is not None:
+        sector = couple_to_skin(sector, support)
+    out = bmode(sector, np.linspace(0.0, depth_mm, sector.shape[0]), params)
+    return out * support if support is not None else out

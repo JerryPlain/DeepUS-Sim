@@ -29,7 +29,7 @@ from deepussim.viz.style import TYPE, WIDTH, C, apply_style, save
 
 STAGES = [
     ("Inputs", "CBCT + robotic US sweeps"),
-    ("Calibrate", r"hand-eye, placement, US fan"),
+    ("Calibrate", r"hand-eye, skin seat, US fan"),
     ("Register", r"LC2, one rigid fix per sweep"),
     ("Render", r"physics $\cdot$ learned (CUT)"),
     ("Scale", r"novel tilts $+$ free labels"),
@@ -103,12 +103,12 @@ def main() -> None:
     from scipy.ndimage import gaussian_filter
     novel_liver = (gaussian_filter((labels_on_us_grid(labels, novel_pose, fan) == LIVER).astype(float), 6)
                    > 0.5) & support
-    phys = stretch(render_display(cbct), support)
+    phys = stretch(render_display(cbct, support=support), support)
     sim = stretch(cut(cbct), support)
     split = np.where(np.indices(phys.shape)[1] < phys.shape[1] // 2, phys, sim)
 
-    # axial CBCT slice through the imaged region, windowed
-    vox = volume.mm_to_voxel(pose[:3, 3][None])[0]
+    # axial CBCT slice through the middle of the imaged fan, windowed
+    vox = volume.mm_to_voxel((pose[:3, 3] + 0.5 * fan.depth_mm * pose[:3, 2])[None])[0]
     ax_slice = volume.data[:, :, int(round(vox[2]))].T
     lo, hi = np.percentile(ax_slice, [1, 99.5])
     ax_slice = np.clip((ax_slice - lo) / (hi - lo), 0, 1)

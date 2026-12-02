@@ -11,7 +11,11 @@
 [![Tests](https://github.com/JerryPlain/DeepUS-Sim/actions/workflows/tests.yml/badge.svg)](https://github.com/JerryPlain/DeepUS-Sim/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-<img src="docs/assets/pipeline.png" width="100%" alt="DeepUS-Sim pipeline"/>
+<img src="docs/assets/scan.gif" width="100%" alt="Franka FR3 scanning the phantom in Genesis, next to the simulated ultrasound"/>
+
+<sub>The robot replays a real, registered sweep in Genesis while holding ~5 N of contact (left); the
+ultrasound is simulated at the pose the robot actually reached, with the liver label projected for
+free (right).</sub>
 
 </div>
 
@@ -23,21 +27,24 @@ Real data enters at exactly three points, and everything downstream is synthesiz
 
 | Real data is used for | How |
 |---|---|
-| **geometry** -- which CBCT plane each US frame shows | calibrated rig chain + **LC2** image registration |
+| **geometry** -- which CBCT plane each US frame shows | calibrated rig chain, **skin seat**, **LC2** image registration |
 | **appearance** -- what a CBCT plane should look like as US | physics model + learned translator (**CUT**) trained on registered pairs |
 | **pose prior** -- how the probe is actually held | novel views are **tilts of real poses**, never mesh normals |
+
+<p align="center"><img src="docs/assets/pipeline.png" width="100%" alt="DeepUS-Sim pipeline"/></p>
 
 ## Highlights
 
 - **Pixel-aligned real-to-sim.** The probe fan is fitted from B-mode frames and the CBCT is sampled
   *directly on the US pixel grid*, so CBCT, labels and the real frame line up by construction
   (no crop-and-resize).
-- **Calibration-initialised LC2 registration.** One bounded rigid correction per sweep removes the
-  cm-level residual of the hand-eye / placement chain (LC2 improves on 136 / 150 frames).
+- **Registration that respects the skin.** Every in-contact frame touched the skin, so the probe
+  face must lie on the CT body surface. Enforcing this removes a 10 cm error of the measured
+  placement; one bounded rigid LC2 correction per sweep removes the rest (LC2 0.13 → 0.31).
 - **Three renderers on one interface.** Rule-based *physics* B-mode (attenuation, shadowing,
   speckle), a learned *CUT* translator, and *physics-refined* (physics input, learned texture).
-- **Novel views that stay valid.** Probe *tilts* on real scan lines give 27° of new beam
-  orientation while keeping 98 % of renderer inputs in-distribution.
+- **Novel views that stay valid.** Probe *tilts* on real scan lines give 26° of new beam
+  orientation while the whole fan stays inside the CT.
 - **Free labels.** Organ masks come from projecting the CBCT label volume at the same pose,
   confidence-cropped to what the US actually shows.
 - **Physics in the loop.** A Franka FR3 with the real probe mesh force-servos onto the phantom in
@@ -62,33 +69,17 @@ convex probe.
 | Stage | Result |
 |---|---|
 | US fan fit | radius 64.7 mm, FOV 57.1°, depth 93.2 mm (apex 348 px above the frame) |
-| LC2 registration (150 frames) | LC2 0.127 → 0.225, improved on 136 / 150; fan coverage 87 % → 91 % |
-| Renderer choice (150 registered frames) | paired CUT beats unpaired CUT on all 6 metrics (SSIM 0.29 vs 0.18) |
-| Novel tilt views (243 poses, 16 sweeps) | beam novelty 27°, content novelty 0.55, min. fan coverage 0.91 |
-| GT-free quality of novel views | texture Fréchet 0.85× and Nakagami 1.38× the real-vs-real floor; 98 % inputs in-distribution; 30 % far-field artifact |
+| Skin seat | the measured placement put the in-contact probe faces **101 mm inside the body** (IQR 98.5-104 mm, 557 frames); one translation along the beam puts them on the skin |
+| LC2 registration (150 frames) | LC2 0.254 → **0.314** after seating (0.127 → 0.225 without it); median correction 6.3 mm / 6.5°; probe faces 1 mm from the skin (median) |
+| Novel tilt views | 236 poses in 16 fanned sweeps: beam novelty 26.5°, content novelty 0.53 (1 - NCC to the nearest real slice), fan coverage ≥ 0.90 |
 
-**Does generated data help?** Liver segmentation with a frozen SAM2 encoder and a small trained
-head: 80 real training frames (40 with liver) plus 240 generated frames, tested on 5 held-out
-real sweeps (mean ± std over 3 seeds).
-
-| Training data | Deep-field AUC vs. real ↓ | Frame diversity (real: 0.066) | NSD @ 3 mm ↑ | Dice ↑ |
-|---|:---:|:---:|:---:|:---:|
-| real only | -- | -- | **0.366** ± 0.020 | **0.404** ± 0.024 |
-| + CUT | 0.97 | 0.071 | 0.317 ± 0.016 | 0.360 ± 0.028 |
-| + physics | 0.68 | 0.088 | 0.326 ± 0.040 | 0.365 ± 0.043 |
-| + physics-refined | 0.56 | 0.013 | 0.346 ± 0.034 | 0.369 ± 0.053 |
-
-With the current renderers, generated data does **not** yet improve on real-only training. CUT
-output lacks the deep-field physics of real US (AUC 0.97); the physics model reproduces it far
-better. The physics-refined generator scores best on the AUC, but its frames are nearly identical
-across poses (diversity 0.013), i.e. that training run collapsed -- its row says little about
-physics realism. Texture remains a gap: a linear probe on SAM2 features separates real from CUT and
-from physics-refined frames perfectly (C2ST accuracy 1.0).
-
-> **Note.** The renderer and segmentation numbers were produced before the US display-geometry fix
-> in this code base (training pairs were then crop-and-resized rather than sampled on the US grid).
-> Calibration, registration and trajectories are unaffected; the renderer and downstream stages
-> should be re-run on pairs built by `scripts/build_pairs.py`.
+> **Status.** The skin-seat error was found after the first renderer and segmentation experiments;
+> those were trained on CT slices registered ~10 cm too deep and must be re-run on the corrected
+> registration before their numbers mean anything. Two lessons from them carry over: the learned
+> CUT renderer did not reproduce the depth-dependent darkening of real US (the deep-field
+> confidence check), and one generator collapsed to near-identical frames, which only the
+> frame-diversity check exposed. The renderer outputs in the figures and the animation are from
+> that first round.
 
 ## Installation
 
@@ -96,7 +87,7 @@ from physics-refined frames perfectly (C2ST accuracy 1.0).
 git clone https://github.com/JerryPlain/DeepUS-Sim.git && cd DeepUS-Sim
 conda create -n deepussim python=3.11 -y && conda activate deepussim
 pip install -e ".[torch,dev]"          # core + learned renderers + tests
-pip install -e ".[sim]"                # optional: Genesis physics (GPU)
+pip install -e ".[sim]"                # optional: Genesis physics (GPU, or CPU via Mesa EGL)
 pip install -e ".[rosbag]"             # optional: read ROS1 bags without ROS
 pip install "git+https://github.com/facebookresearch/sam2.git"   # optional: segmentation benchmark
 ```
@@ -108,7 +99,7 @@ SimpleITK and runs on a CPU. For clusters, [`apptainer/`](apptainer) packages th
 ### Tests
 
 ```bash
-pytest                                  # 38 tests, synthetic data only, < 1 min on a CPU
+pytest                                  # 40 tests, synthetic data only, < 1 min on a CPU
 ```
 
 ## Data
@@ -139,6 +130,7 @@ Every step is a script with `--help`; defaults follow the layout above.
 # 1  Real-to-Sim: calibrate and register --------------------------------------------------
 python scripts/extract_rosbags.py data/rosbags/scan*.bag       # bags -> pose-synced sequences
 python scripts/fit_us_fan.py --sequence data/sequences/scan1.npz # -> configs/us_fan.json
+python scripts/seat_on_skin.py                                  # checks / re-measures SKIN_SEAT_MM
 python scripts/register_lc2.py                                  # -> data/lc2/scan*.npz
 python scripts/build_pairs.py                                   # -> data/pairs/pairs.npz (CBCT <-> US)
 python scripts/build_pairs.py --source physics --out data/pairs_physics/pairs.npz
@@ -168,7 +160,8 @@ python scripts/eval_c2st.py --sam2-ckpt sam2.1_hiera_small.pt --gen data/rendere
 ```
 
 GPU jobs have SLURM templates in [`slurm/`](slurm). The figures in this README are produced by
-`scripts/plot_pipeline.py` and `scripts/plot_overview.py` (vector PDF + PNG, LaTeX typography).
+`scripts/plot_pipeline.py` and `scripts/plot_overview.py` (vector PDF + PNG, LaTeX typography), the
+animation by `scripts/render_scan_animation.py` (Genesis renders offscreen, also on a CPU).
 
 ## How it works
 
@@ -183,9 +176,11 @@ p_cbct = T_cbct<-world · T_world<-ee(t) · T_ee<-probe · T_probe<-pixel · p_p
 ```
 
 `T_a<-b` maps points from frame *b* to frame *a*. Only the hand-eye (probe mount: Rz(-45°),
-183 mm stand-off) and the placement (measured phantom pose + a belly-up lie-down Rx(90°)·Rz(180°))
-are calibrated constants; the fan maps display pixels to probe millimetres with a pure
-scale-and-shift, `x = (col - apex_x)·s`, `z = (row - apex_y)·s - r0`.
+183 mm stand-off) and the placement are calibrated constants. The placement combines the measured
+phantom pose, a belly-up lie-down Rx(90°)·Rz(180°), and a *skin seat*: without it every
+in-contact probe face lands ~10 cm inside the body, so one translation along the beam moves the
+faces onto the CT skin, where the real probe was. The fan maps display pixels to probe
+millimetres with a pure scale-and-shift, `x = (col - apex_x)·s`, `z = (row - apex_y)·s - r0`.
 </details>
 
 <details>
@@ -250,7 +245,9 @@ DeepUS-Sim/
 * One phantom and one CBCT: the simulator is calibrated for this anatomy and probe only.
 * The real probe pressed straight down in every sweep, so tilted views extrapolate in orientation;
   tilt-specific appearance has not been validated against tilted real US.
-* Reslicing is rigid (no tissue deformation under probe pressure).
+* Reslicing is rigid (no tissue deformation under probe pressure); the physics renderer fills the
+  air left under the curved probe face with coupling medium instead.
+* The skin seat is one translation for the whole session; per-sweep differences are left to LC2.
 * LC2 saturates before millimetre accuracy on the low-texture phantom.
 * The CUT renderer produces a bright far-field band in ~30 % of novel frames.
 

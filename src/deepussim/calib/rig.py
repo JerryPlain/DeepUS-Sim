@@ -10,13 +10,17 @@ Only two links are calibrated constants (both in **metres**):
 * **HAND-EYE** ``T_EE_FROM_PROBE`` -- how the probe is mounted on the Franka flange:
   ``Rz(-45 deg)`` plus a 0.183 m stand-off along the flange axis.
 * **PLACEMENT** ``T_WORLD_FROM_CBCT`` -- where the phantom's CBCT frame sits in the robot
-  base frame. The measured robot<-phantom matrix lives in the CBCT *scanner* frame, which is
-  rolled relative to the DICOM-LPS frame of the exported volume; the real phantom lies
-  **belly-up**, which is reproduced by the lie-down ``Rx(90 deg) . Rz(180 deg)``. (Resolved by
-  replaying the real sweeps: contact frames land on the surface, dark frames off it, and the
-  imaging fan points into the body.)
+  base frame, built in three steps:
 
-The residual ~cm error of this chain is removed per sweep by LC2 (:mod:`deepussim.lc2`).
+  1. the measured robot<-phantom matrix, which lives in the CBCT *scanner* frame;
+  2. the belly-up lie-down ``Rx(90 deg) . Rz(180 deg)`` (the real phantom lies on its back and
+     the probe presses straight down onto the anterior surface);
+  3. the **skin seat** ``SKIN_SEAT_MM``: with steps 1-2 alone every in-contact probe face lands
+     ~101 mm *inside* the body, although the real probe was touching the skin. One translation
+     along the beam puts the faces back on the skin (:mod:`deepussim.calib.seat`,
+     ``scripts/seat_on_skin.py``); it raises LC2 on every sweep tested.
+
+The remaining residual (a few mm to ~1 cm) is removed per sweep by LC2 (:mod:`deepussim.lc2`).
 
 Frames: ``world == robot base``; ``cbct == phantom`` (the CT is rigidly attached to it). The
 CBCT frame is DICOM-LPS millimetres; poses handed to the reslicer are ``T_cbct_from_probe``
@@ -26,7 +30,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..geometry import compose, invert, make_transform, meters_to_mm, rot_x, rot_z
+from ..geometry import compose, invert, make_transform, meters_to_mm, rot_x, rot_z, translation
 
 #: US display pixel size (mm/px), from the scanner calibration.
 US_SPACING_MM = 0.166112957
@@ -45,8 +49,15 @@ T_ROBOT_FROM_PHANTOM = np.array([
 #: Belly-up lie-down: tip the phantom off its end (Rx 90) and flip it belly-up (Rz 180).
 LIE_DOWN = make_transform(rot_x(np.pi / 2.0) @ rot_z(np.pi), [0.0, 0.0, 0.0])
 
+#: Measured placement + lie-down, before the skin seat (probe faces ~101 mm inside the body).
+T_WORLD_FROM_CBCT_MEASURED = compose(T_ROBOT_FROM_PHANTOM, LIE_DOWN)
+
+#: Skin seat in the CBCT frame (mm), measured by ``scripts/seat_on_skin.py`` over 557 contact
+#: frames of the 15 sweeps: median skin depth 101.0 mm (IQR 98.5-104.0), along the mean beam.
+SKIN_SEAT_MM = np.array([13.0494, 98.9589, 15.4223])
+
 #: CBCT (DICOM-LPS, metres) -> robot base. The placement every reslice uses.
-T_WORLD_FROM_CBCT = compose(T_ROBOT_FROM_PHANTOM, LIE_DOWN)
+T_WORLD_FROM_CBCT = compose(T_WORLD_FROM_CBCT_MEASURED, translation(SKIN_SEAT_MM / 1000.0))
 
 
 def probe_pose_world(T_world_from_ee: np.ndarray) -> np.ndarray:

@@ -86,7 +86,7 @@ def main() -> None:
         liver = smooth_mask(labels_on_us_grid(labels, pose, fan) == LIVER) & support
         novel = cut(cbct_on_us_grid(volume, tilt_pose(pose, la, el), fan))
         rows.append((name, [real, cbct, overlay(real, liver, C["cyan"]),
-                            stretch(render_display(cbct), support), stretch(cut(cbct), support),
+                            stretch(render_display(cbct, support=support), support), stretch(cut(cbct), support),
                             stretch(novel, support)], liver))
 
     # ---- exact grid layout (inches) -----------------------------------------------------

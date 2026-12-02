@@ -66,7 +66,8 @@ def main() -> None:
 
     source = cbct
     if args.renderer in ("physics", "physics-refined"):
-        source = np.stack([render_display(c, args.depth_mm) for c in cbct]).astype(np.float32)
+        support = fan.support_mask()
+        source = np.stack([render_display(c, args.depth_mm, support=support) for c in cbct]).astype(np.float32)
     gen = source
     if args.renderer in ("cut", "physics-refined"):
         from deepussim.render.neural import NeuralRenderer

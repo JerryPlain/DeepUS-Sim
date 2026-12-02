@@ -32,15 +32,15 @@ from deepussim.render.physics import render_display
 from deepussim.scaleup import generate_dataset
 
 
-def make_renderer(name: str, ckpt: Path | None, depth_mm: float):
+def make_renderer(name: str, ckpt: Path | None, depth_mm: float, support: np.ndarray):
     if name == "physics":
-        return lambda sector: render_display(sector, depth_mm)
+        return lambda sector: render_display(sector, depth_mm, support=support)
     from deepussim.render.neural import NeuralRenderer
 
     net = NeuralRenderer(ckpt)
     if name == "cut":
         return net
-    return lambda sector: net(render_display(sector, depth_mm))      # physics-refined
+    return lambda sector: net(render_display(sector, depth_mm, support=support))   # physics-refined
 
 
 def main() -> None:
@@ -79,7 +79,7 @@ def main() -> None:
         scene.reset()
 
     counts = generate_dataset(args.out, volume, poses, fan,
-                              make_renderer(args.renderer, args.ckpt, args.depth_mm),
+                              make_renderer(args.renderer, args.ckpt, args.depth_mm, fan.support_mask()),
                               labels=labels, scene=scene, force_target_n=args.force_n,
                               meta={"renderer": args.renderer, "trajectory": str(args.trajectory)})
     print(counts)

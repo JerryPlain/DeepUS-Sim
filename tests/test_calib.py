@@ -60,3 +60,17 @@ def test_display_and_polar_grids_agree(small_fan):
 
 def test_fan_json_roundtrip(tmp_path, small_fan):
     assert UsFan.load(small_fan.save(tmp_path / "fan.json")) == small_fan
+
+
+def test_skin_seat_moves_faces_onto_the_skin(phantom):
+    from deepussim.calib.seat import seat_offset_mm, skin_depths
+    from deepussim.geometry import translation
+
+    volume, _ = phantom                         # body: the volume interior; air outside
+    volume.data[:, :, 80:] = 0.0                # "skin" at voxel k = 80 -> z = 32 mm
+    # probes looking down (-z) with their faces at z = 12 mm, i.e. 20 mm inside the body
+    poses = [make_transform(rot_x(np.pi), [x, 0.0, 12.0]) for x in (-5.0, 0.0, 5.0)]
+    assert np.allclose(skin_depths(volume, poses), 20.0, atol=1.0)
+    off = seat_offset_mm(volume, poses)
+    seated = [translation(-off) @ T for T in poses]
+    assert np.allclose(skin_depths(volume, seated), 0.0, atol=1.0)

@@ -53,9 +53,12 @@ class SceneConfig:
     phantom_size: tuple = (0.2, 0.2, 0.08)     # box phantom (m)
     dt: float = 1e-2
     contact_timeconst: float | None = 3.0      # soft, tissue-like contact -> few-N forces
+    phantom_color: tuple | None = None         # RGB in [0, 1]; None = Genesis default
     show_viewer: bool = False
     camera_pos: tuple = (1.4, -1.0, 0.9)
     camera_lookat: tuple = (0.45, 0.0, 0.1)
+    camera: dict | None = None                 # offscreen camera: res, pos, lookat, fov
+    extras: list = field(default_factory=list)  # callables (gs, scene) -> None, e.g. a table
     ee_link: str = "fr3_link7"
     probe_offset: np.ndarray = field(
         default_factory=lambda: compose(translation([0.0, 0.0, 0.107]), T_EE_FROM_PROBE))
@@ -67,7 +70,7 @@ class UltrasoundScene:
 
     def __init__(self, cfg: SceneConfig | None = None):
         self.cfg = cfg or SceneConfig()
-        self._scene = self._robot = self._ee = None
+        self._scene = self._robot = self._ee = self._camera = None
         self._dofs = np.arange(7)
 
     def build(self) -> UltrasoundScene:
@@ -92,8 +95,13 @@ class UltrasoundScene:
         else:
             morph = gs.morphs.Box(size=c.phantom_size, pos=c.phantom_pos, quat=c.phantom_quat,
                                   fixed=True)
-        self._scene.add_entity(morph)
+        style = {"surface": gs.surfaces.Default(color=c.phantom_color)} if c.phantom_color else {}
+        self._scene.add_entity(morph, **style)
+        for add in c.extras:
+            add(gs, self._scene)
         self._robot = self._scene.add_entity(gs.morphs.MJCF(file=str(FR3_MJCF)))
+        if c.camera:
+            self._camera = self._scene.add_camera(GUI=False, **c.camera)
         self._scene.build()
         self._ee = self._robot.get_link(c.ee_link)
         return self
@@ -139,6 +147,14 @@ class UltrasoundScene:
                 break
             depth = float(np.clip(depth + gain_m_per_n * (target_n - f), -0.03, 0.03))
         return f
+
+    def render(self) -> np.ndarray:
+        """RGB frame ``(H, W, 3)`` uint8 from the offscreen camera (``SceneConfig.camera``)."""
+        if self._camera is None:
+            raise RuntimeError("no camera: pass SceneConfig(camera=dict(res=..., pos=..., lookat=...))")
+        out = self._camera.render()
+        rgb = out[0] if isinstance(out, (tuple, list)) else out
+        return np.asarray(rgb)[..., :3].astype(np.uint8)
 
     # ---- readouts ----------------------------------------------------------------------
     def probe_pose(self) -> np.ndarray:

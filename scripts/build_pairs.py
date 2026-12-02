@@ -63,7 +63,9 @@ def main() -> None:
     arrays = {k: np.asarray(v) for k, v in cols.items()}
     arrays["cbct"] = arrays["cbct"].astype(np.float32)
     if args.source == "physics":
-        arrays["source"] = np.stack([render_display(c, args.depth_mm) for c in arrays["cbct"]]).astype(np.float32)
+        support = fan.support_mask()
+        arrays["source"] = np.stack([render_display(c, args.depth_mm, support=support)
+                                     for c in arrays["cbct"]]).astype(np.float32)
     else:
         arrays["source"] = arrays["cbct"]
     arrays["source_kind"] = np.array(args.source)

@@ -27,7 +27,7 @@ Issues = "https://github.com/JerryPlain/DeepUS-Sim/issues"
 
 [project.optional-dependencies]
 torch = ["torch>=2.1"]
-sim = ["genesis-world", "torch>=2.1"]
+sim = ["genesis-world>=1.1,<1.2", "torch>=2.1", "trimesh>=4", "fast-simplification"]
 rosbag = ["rosbags>=0.9"]
 dev = ["pytest>=7.4", "ruff>=0.4"]
 # SAM2 (downstream segmentation) installs from source:
