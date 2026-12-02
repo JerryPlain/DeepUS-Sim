@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deepussim"
+version = "0.1.0"
+description = "DeepUS-Sim: robotic ultrasound simulation from CBCT, calibrated against real robot sweeps (LC2 registration, physics + learned renderers, Genesis physics)."
+readme = "README.md"
+license = "MIT"
+authors = [{name = "Shijie Zhou"}]
+keywords = ["ultrasound", "robotics", "simulation", "medical imaging", "CBCT", "registration"]
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "SimpleITK>=2.3",
+    "scikit-image>=0.21",
+    "matplotlib>=3.7",
+    "pyyaml>=6.0",
+    "tqdm>=4.66",
+]
+
+[project.urls]
+Homepage = "https://github.com/JerryPlain/DeepUS-Sim"
+Issues = "https://github.com/JerryPlain/DeepUS-Sim/issues"
+
+[project.optional-dependencies]
+torch = ["torch>=2.1"]
+sim = ["genesis-world", "torch>=2.1"]
+rosbag = ["rosbags>=0.9"]
+dev = ["pytest>=7.4", "ruff>=0.4"]
+# SAM2 (downstream segmentation) installs from source:
+#   pip install "git+https://github.com/facebookresearch/sam2.git"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+deepussim = ["sim/assets/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501", "B905"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["deepussim", "_common"]

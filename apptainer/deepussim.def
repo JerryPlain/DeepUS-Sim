@@ -1,0 +1,41 @@
+Bootstrap: docker
+From: python:3.11-slim-bookworm
+
+# DeepUS-Sim GPU image: Genesis physics + PyTorch (CUDA from the PyPI wheel).
+# Build:  apptainer build deepussim.sif apptainer/deepussim.def      (from the repo root)
+# Run:    apptainer run --nv deepussim.sif python scripts/check_sim.py
+# Genesis supports Python 3.10-3.12, hence 3.11.
+
+%files
+    pyproject.toml /opt/deepussim/pyproject.toml
+    README.md      /opt/deepussim/README.md
+    src            /opt/deepussim/src
+    configs        /opt/deepussim/configs
+    scripts        /opt/deepussim/scripts
+
+%post
+    set -eux
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    # GL stack for Genesis' (offscreen) visualiser; build tools for JIT-compiled kernels.
+    apt-get install -y --no-install-recommends git ca-certificates build-essential \
+        libgl1 libegl1 libgles2 libosmesa6 libglib2.0-0 libx11-6 libxext6 libxrender1 libsm6 libgomp1
+    rm -rf /var/lib/apt/lists/*
+    python -m pip install --no-cache-dir --upgrade pip wheel setuptools
+    # If `--nv` reports a driver/CUDA mismatch, pin a wheel that matches the host driver, e.g.
+    #   pip install torch --index-url https://download.pytorch.org/whl/cu124
+    pip install --no-cache-dir torch
+    cd /opt/deepussim && pip install --no-cache-dir -e ".[sim,rosbag,dev]"
+    pip freeze | grep -Ei '^(torch|genesis-world)==' > /opt/deepussim/PINNED.txt || true
+
+%environment
+    export PYTHONUNBUFFERED=1
+    export MPLBACKEND=Agg
+    export PYOPENGL_PLATFORM=egl
+
+%runscript
+    if [ "$#" -eq 0 ]; then exec /bin/bash; fi
+    exec "$@"
+
+%labels
+    org.deepussim.python 3.11

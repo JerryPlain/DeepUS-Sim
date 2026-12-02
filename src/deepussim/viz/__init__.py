@@ -1,0 +1,1 @@
+"""Figure helpers (publication style)."""
