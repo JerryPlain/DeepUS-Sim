@@ -43,13 +43,13 @@ def _normalize(x: np.ndarray) -> np.ndarray:
     return (x - lo) / (hi - lo) if hi > lo else np.zeros_like(x)
 
 
-def bmode(intensity: np.ndarray, depth_mm: np.ndarray, params: PhysicsParams | None = None,
-          mask: np.ndarray | None = None) -> np.ndarray:
-    """B-mode image in ``[0, 1]`` from a ``(depth, lateral)`` intensity image.
+def bmode_stages(intensity: np.ndarray, depth_mm: np.ndarray, params: PhysicsParams | None = None,
+                 mask: np.ndarray | None = None) -> dict[str, np.ndarray]:
+    """Every intermediate of :func:`bmode`, keyed by step (all ``(depth, lateral)`` arrays).
 
-    ``depth_mm`` is the per-row depth. ``mask`` is the fan-content region; by default every
-    pixel brighter than 2 % of the maximum. The content/background border is eroded away
-    before computing gradients so it is not mistaken for a strong interface.
+    ``reflection`` (1), ``backscatter`` (2), ``attenuation`` (3, per pixel), ``shadow`` (4),
+    ``envelope`` = (reflection + backscatter) x attenuation x shadow, ``speckled`` (5) and the
+    final ``bmode`` (6) in ``[0, 1]``.
     """
     p = params or PhysicsParams()
     img = np.asarray(intensity, dtype=float)
@@ -73,18 +73,32 @@ def bmode(intensity: np.ndarray, depth_mm: np.ndarray, params: PhysicsParams | N
         above[1:] = trans[:-1]                                           # transmission ABOVE a pixel
         shadow = above ** 2                                              # down and back
     else:
-        shadow = 1.0
+        shadow = np.ones_like(refl)
     env = (refl + scatter) * atten[:, None] * shadow
 
     if p.beam_width_px > 0:
         env = gaussian_filter1d(env, p.beam_width_px, axis=1, mode="nearest")
+    speckled = env
     if p.speckle_sigma > 0:                                              # (5) speckle
-        env = env * np.random.default_rng(p.seed).lognormal(0.0, p.speckle_sigma, env.shape)
+        speckled = env * np.random.default_rng(p.seed).lognormal(0.0, p.speckle_sigma, env.shape)
 
-    db = 20.0 * np.log10(env + 1e-6)                                     # (6) log compression
+    db = 20.0 * np.log10(speckled + 1e-6)                                # (6) log compression
     db -= db[inner].max() if inner.any() else db.max()
     db += p.gain_db
-    return np.clip((db + p.dynamic_range_db) / p.dynamic_range_db, 0.0, 1.0) * mask
+    out = np.clip((db + p.dynamic_range_db) / p.dynamic_range_db, 0.0, 1.0) * mask
+    return {"reflection": refl, "backscatter": scatter, "attenuation": np.broadcast_to(atten[:, None], refl.shape),
+            "shadow": shadow, "envelope": env, "speckled": speckled, "bmode": out}
+
+
+def bmode(intensity: np.ndarray, depth_mm: np.ndarray, params: PhysicsParams | None = None,
+          mask: np.ndarray | None = None) -> np.ndarray:
+    """B-mode image in ``[0, 1]`` from a ``(depth, lateral)`` intensity image.
+
+    ``depth_mm`` is the per-row depth. ``mask`` is the fan-content region; by default every
+    pixel brighter than 2 % of the maximum. The content/background border is eroded away
+    before computing gradients so it is not mistaken for a strong interface.
+    """
+    return bmode_stages(intensity, depth_mm, params, mask)["bmode"]
 
 
 def couple_to_skin(sector: np.ndarray, support: np.ndarray, rel_threshold: float = 0.5) -> np.ndarray:
