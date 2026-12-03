@@ -74,9 +74,9 @@ def compose(sim: np.ndarray, us: np.ndarray, force: float, idx: int, n: int, fon
     from PIL import Image, ImageDraw, ImageFont
 
     H = sim.shape[0]
-    gap, head = 12, 34
+    gap, head, foot = 12, 34, 30
     W = sim.shape[1] + gap + us.shape[1]
-    canvas = Image.new("RGB", (W, H + head), (255, 255, 255))
+    canvas = Image.new("RGB", (W, H + head + foot), (255, 255, 255))
     canvas.paste(Image.fromarray(sim), (0, head))
     canvas.paste(Image.fromarray(us), (sim.shape[1] + gap, head + (H - us.shape[0]) // 2))
     d = ImageDraw.Draw(canvas)
@@ -84,9 +84,11 @@ def compose(sim: np.ndarray, us: np.ndarray, force: float, idx: int, n: int, fon
     fs = ImageFont.truetype(font_path, 16)
     d.text((8, 7), "Genesis: Franka FR3 scanning the CT phantom", fill=(34, 34, 34), font=f)
     d.text((sim.shape[1] + gap + 8, 7), "Simulated US + free liver label", fill=(34, 34, 34), font=f)
-    d.text((10, head + H - 26), f"contact force {force:4.1f} N", fill=(255, 255, 255), font=fs)
-    bar = int((W - 20) * (idx + 1) / n)
-    d.rectangle((10, head + H - 6, 10 + bar, head + H - 3), fill=(0x44, 0x77, 0xAA))
+    y = head + H + foot // 2                                  # footer: force readout and progress
+    d.text((8, y), f"contact force {force:4.1f} N", fill=(34, 34, 34), font=fs, anchor="lm")
+    x0, x1 = 230, W - 10
+    d.rectangle((x0, y - 2, x1, y + 2), fill=(225, 228, 233))
+    d.rectangle((x0, y - 2, x0 + int((x1 - x0) * (idx + 1) / n), y + 2), fill=(0x44, 0x77, 0xAA))
     return np.asarray(canvas)
 
 

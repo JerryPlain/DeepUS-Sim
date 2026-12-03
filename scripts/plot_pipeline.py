@@ -31,7 +31,7 @@ STAGES = [
     ("Inputs", "CBCT + robotic US sweeps"),
     ("Calibrate", r"hand-eye, skin seat, US fan"),
     ("Register", r"LC2, one rigid fix per sweep"),
-    ("Render", r"physics $\cdot$ learned (CUT)"),
+    ("Render", r"physics (left) $\cdot$ CUT (right)"),
     ("Scale", r"novel tilts $+$ free labels"),
 ]
 
@@ -157,9 +157,6 @@ def main() -> None:
         elif i == 3:                                         # physics | CUT
             ax.imshow(split[box], cmap="gray", vmin=0, vmax=1)
             ax.axvline(phys.shape[1] // 2 - box[1].start, color="white", lw=0.6)
-            for xx, t in ((0.03, "physics"), (0.97, "CUT")):
-                ax.text(xx, 0.04, t, transform=ax.transAxes, color="white", fontsize=TYPE["tiny"],
-                        ha="left" if xx < 0.5 else "right", va="bottom")
         else:                                                # novel tilted view + its free label
             ax.imshow(overlay(novel, novel_liver, C["cyan"])[box[0], box[1]])
             if novel_liver.any():

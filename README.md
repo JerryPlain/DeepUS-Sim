@@ -73,13 +73,42 @@ convex probe.
 | LC2 registration (150 frames) | LC2 0.254 → **0.314** after seating (0.127 → 0.225 without it); median correction 6.3 mm / 6.5°; probe faces 1 mm from the skin (median) |
 | Novel tilt views | 236 poses in 16 fanned sweeps: beam novelty 26.5°, content novelty 0.53 (1 - NCC to the nearest real slice), fan coverage ≥ 0.90 |
 
-> **Status.** The skin-seat error was found after the first renderer and segmentation experiments;
-> those were trained on CT slices registered ~10 cm too deep and must be re-run on the corrected
-> registration before their numbers mean anything. Two lessons from them carry over: the learned
-> CUT renderer did not reproduce the depth-dependent darkening of real US (the deep-field
-> confidence check), and one generator collapsed to near-identical frames, which only the
-> frame-diversity check exposed. The renderer outputs in the figures and the animation are from
-> that first round.
+### Renderers and downstream use
+
+All numbers below are from the corrected (skin-seated) registration.
+
+<p align="center"><img src="docs/assets/results.png" width="100%" alt="Renderer fidelity, depth attenuation and segmentation"/></p>
+
+<sub><b>(a)</b> Paired against unpaired CUT on 150 held-out registered frames; per metric the longer bar is
+scaled to 1, values printed. <b>(b)</b> Deep-field confidence of 236 novel views against 150 real frames:
+real US darkens with depth and varies widely, every renderer is too bright and too uniform in the far
+field. <b>(c)</b> Liver segmentation on real test frames (SAM2 encoder frozen, trained head), 80 real training
+frames alone or with 236 generated ones; one marker per seed, bars at the mean, grey band: real-only Dice
+range.</sub>
+
+| | CUT | physics | physics-refined |
+|---|:---:|:---:|:---:|
+| deep-field confidence, AUC vs real (0.5 = indistinguishable) | 0.65 | **0.59** | 0.77 |
+| frame diversity (real US: 0.074) | **0.064** | 0.039 | 0.009, collapsed |
+| far-field bright band, share of novel views | 94 % | **0 %** | **0 %** |
+| real-vs-generated classifier on SAM2 features (C2ST AUC) | 1.00 | 1.00 | 1.00 |
+| segmentation Dice / NSD@3 mm, with generated frames | 0.458 / 0.346 | 0.446 / 0.355 | 0.452 / 0.340 |
+
+Real frames alone reach Dice 0.460 &plusmn; 0.008 and NSD@3 mm 0.333 &plusmn; 0.022 (3 seeds).
+
+**What this says.**
+
+- **Geometry is the solid part.** Pixel-aligned slices, free labels and novel tilts all hold up. Paired
+  training on registered frames beats unpaired translation on every fidelity metric (SSIM 0.27 vs 0.10).
+- **Appearance is the bottleneck.** No renderer passes as real: a linear probe on SAM2 features separates
+  every one from real US perfectly.
+  - The learned CUT comes closest to the real speckle and texture statistics, but does not learn the
+    depth attenuation: 94 % of its novel views keep a bright far field.
+  - The physics model gets the attenuation right but not the texture.
+  - The physics-refined hybrid collapses to near-identical frames; only the diversity check shows it.
+- **So generated data does not move segmentation yet.** Adding 236 generated frames to 80 real ones changes
+  Dice and NSD by less than the seed spread (&plusmn; 0.02), for every renderer. A renderer that passes the
+  depth and diversity checks is the step that should change this.
 
 ## Installation
 
@@ -160,8 +189,9 @@ python scripts/eval_c2st.py --sam2-ckpt sam2.1_hiera_small.pt --gen data/rendere
 ```
 
 GPU jobs have SLURM templates in [`slurm/`](slurm). The figures in this README are produced by
-`scripts/plot_pipeline.py` and `scripts/plot_overview.py` (vector PDF + PNG, LaTeX typography), the
-animation by `scripts/render_scan_animation.py` (Genesis renders offscreen, also on a CPU).
+`scripts/plot_pipeline.py`, `scripts/plot_overview.py` and `scripts/plot_results.py` (vector PDF + PNG,
+LaTeX typography), the animation by `scripts/render_scan_animation.py` (Genesis renders offscreen, also
+on a CPU).
 
 ## How it works
 
@@ -249,7 +279,8 @@ DeepUS-Sim/
   air left under the curved probe face with coupling medium instead.
 * The skin seat is one translation for the whole session; per-sweep differences are left to LC2.
 * LC2 saturates before millimetre accuracy on the low-texture phantom.
-* The CUT renderer produces a bright far-field band in ~30 % of novel frames.
+* The CUT renderer does not reproduce depth attenuation: 94 % of its novel views keep a bright far
+  field. The physics-refined renderer collapses to near-identical frames.
 
 ## Acknowledgements
 
