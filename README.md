@@ -364,12 +364,11 @@ suite keeps running without the real scans or a GPU.
 If you use DeepUS-Sim or build on its ideas, please cite it:
 
 ```bibtex
-@misc{zhou2026deepussim,
-  author       = {Zhou, Shijie},
-  title        = {{DeepUS-Sim}: Robotic Ultrasound Simulation from CBCT},
-  year         = {2026},
-  howpublished = {\url{https://github.com/JerryPlain/DeepUS-Sim}},
-  note         = {GitHub repository}
+@software{zhou2026deepussim,
+  author = {Zhou, Shijie},
+  title = {{DeepUS-Sim}: Robotic Ultrasound Simulation from CBCT},
+  url = {https://github.com/JerryPlain/DeepUS-Sim},
+  year = {2026},
 }
 ```
 
