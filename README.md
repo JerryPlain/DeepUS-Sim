@@ -359,6 +359,23 @@ ruff check src scripts tests && pytest
 New functionality should come with a unit test on synthetic data (see [`tests/`](tests)), so the
 suite keeps running without the real scans or a GPU.
 
+## Citation
+
+If you use DeepUS-Sim or build on its ideas, please cite it:
+
+```bibtex
+@misc{zhou2026deepussim,
+  author       = {Zhou, Shijie},
+  title        = {{DeepUS-Sim}: Robotic Ultrasound Simulation from CBCT},
+  year         = {2026},
+  howpublished = {\url{https://github.com/JerryPlain/DeepUS-Sim}},
+  note         = {GitHub repository}
+}
+```
+
+If you cite it, a ⭐ on this repository would be much appreciated. GitHub's **Cite this repository** button
+(from [`CITATION.cff`](CITATION.cff)) gives the same reference in other formats.
+
 ## License
 
 DeepUS-Sim is released under the [MIT License](LICENSE). The vendored Franka FR3 model in

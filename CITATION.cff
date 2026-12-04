@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use DeepUS-Sim or build on its ideas, please cite it as below. If you cite it, a star on the repository would be much appreciated."
+type: software
+title: "DeepUS-Sim: Robotic Ultrasound Simulation from CBCT"
+authors:
+  - family-names: Zhou
+    given-names: Shijie
+repository-code: "https://github.com/JerryPlain/DeepUS-Sim"
+license: MIT
+date-released: 2026-12-02
+abstract: "DeepUS-Sim registers robot-collected ultrasound sweeps to the CBCT of a phantom, renders new labelled ultrasound views from the CT with physics-based and learned renderers, and tests whether they help liver segmentation on real scans."
+keywords:
+  - "robotic ultrasound"
+  - "ultrasound simulation"
+  - "CBCT"
+  - "real-to-sim"
+  - "medical robotics"
+  - "Genesis"
