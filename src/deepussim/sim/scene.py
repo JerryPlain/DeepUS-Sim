@@ -59,6 +59,7 @@ class SceneConfig:
     camera_lookat: tuple = (0.45, 0.0, 0.1)
     camera: dict | None = None                 # offscreen camera: res, pos, lookat, fov
     extras: list = field(default_factory=list)  # callables (gs, scene) -> None, e.g. a table
+    vis: dict | None = None                    # gs.options.VisOptions fields (display only), e.g. shadow
     ee_link: str = "fr3_link7"
     probe_offset: np.ndarray = field(
         default_factory=lambda: compose(translation([0.0, 0.0, 0.107]), T_EE_FROM_PROBE))
@@ -86,6 +87,7 @@ class UltrasoundScene:
                            if c.contact_timeconst is not None else None),
             viewer_options=gs.options.ViewerOptions(camera_pos=c.camera_pos,
                                                     camera_lookat=c.camera_lookat, camera_fov=40),
+            vis_options=gs.options.VisOptions(**c.vis) if c.vis else None,
             show_viewer=c.show_viewer,
         )
         self._scene.add_entity(gs.morphs.Plane())
@@ -147,6 +149,10 @@ class UltrasoundScene:
                 break
             depth = float(np.clip(depth + gain_m_per_n * (target_n - f), -0.03, 0.03))
         return f
+
+    def set_camera(self, pos, lookat) -> None:
+        """Move the offscreen camera (``SceneConfig.camera``)."""
+        self._camera.set_pose(pos=tuple(pos), lookat=tuple(lookat), up=(0.0, 0.0, 1.0))
 
     def render(self) -> np.ndarray:
         """RGB frame ``(H, W, 3)`` uint8 from the offscreen camera (``SceneConfig.camera``)."""

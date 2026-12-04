@@ -11,11 +11,14 @@
 [![Tests](https://github.com/JerryPlain/DeepUS-Sim/actions/workflows/tests.yml/badge.svg)](https://github.com/JerryPlain/DeepUS-Sim/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-<img src="docs/assets/scan.gif" width="100%" alt="Franka FR3 scanning the phantom in Genesis, next to the simulated ultrasound"/>
+<a href="docs/assets/trailer.mp4"><img src="docs/assets/trailer.gif" width="100%" alt="The FR3 replaying a recorded sweep in Genesis, the real robot collecting data, and the simulated against the real ultrasound"/></a>
 
-<sub>The robot replays a real, registered sweep in Genesis while holding ~5 N of contact (left); the
-ultrasound is simulated at the pose the robot actually reached, with the liver label projected for
-free (right).</sub>
+<sub>The FR3 replays a recorded, registered sweep in Genesis on the phantom built from its CBCT, force-servoed
+onto the skin (median 4.6 N); the US plane is drawn where it cuts the body. The real robot slides in, filmed
+from the same side during data collection (not the same sweep). Below: at each recorded pose, the CBCT on
+the US plane, the physics-based and the learned (CUT) US, and the real B-mode.
+<a href="docs/assets/trailer.mp4">Full video (1080p)</a> &middot; <code>scripts/render_trailer.py</code>;
+the robot-side animation is <a href="docs/assets/scan.gif">scan.gif</a>.</sub>
 
 </div>
 
@@ -233,8 +236,14 @@ python scripts/eval_c2st.py --sam2-ckpt sam2.1_hiera_small.pt --gen data/rendere
 
 GPU jobs have SLURM templates in [`slurm/`](slurm). The figures in this README are produced by
 `scripts/plot_pipeline.py`, `plot_overview.py`, `plot_renderers.py`, `plot_scaleup.py` and
-`plot_results.py` (vector PDF + PNG, LaTeX typography), the animation by
-`scripts/render_scan_animation.py` (Genesis renders offscreen, also on a CPU).
+`plot_results.py` (vector PDF + PNG, LaTeX typography), the animations by
+`scripts/render_scan_animation.py` and `scripts/render_trailer.py` (Genesis renders offscreen, also on
+a CPU; a GPU adds shadows):
+
+```bash
+python scripts/render_trailer.py --mesh data/cbct/phantom_surface.stl --real-video robot.mov \
+    --cut runs/cut_paired/generator.pt --out docs/assets/trailer
+```
 
 ## Technical details
 
