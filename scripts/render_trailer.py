@@ -13,7 +13,7 @@ One continuous take, 15 s:
                  US display grid, the physics-based US of that slice, the learned (CUT) US, and the
                  real B-mode recorded there
 
-The sweep plays in real time (Genesis steps 6 x 5 ms per frame of 1/30 s). Display-only: colours,
+The sweep keeps its recorded timing; Genesis takes 5 ms steps, 6 per frame at 30 fps and 3 at 60. Display-only: colours,
 the backdrop, the camera, the US plane drawn where it cuts the body (the CBCT there, perspective-
 mapped from the probe pose the robot reached, drawn over the body) and the probe's path on the skin.
 Captions sit in the letterbox bars.
@@ -21,7 +21,7 @@ Captions sit in the letterbox bars.
     python scripts/render_trailer.py --mesh data/cbct/phantom_surface.stl --real-video real.mov \\
         --cut runs/cut_paired/generator.pt --out docs/assets/trailer       # a GPU node adds shadows
 
-writes ``<out>.mp4`` (1920 x 1080, 30 fps), ``<out>.gif`` (the picture only, for the README) and a
+writes ``<out>.mp4`` (1920 x 1080, or 3840 x 2160 with ``--scale 2``; 30 or 60 fps), ``<out>.gif`` (the picture only, for the README) and a
 still ``<out>.png``. ``--preview T [T ...]`` renders a sheet of those frames instead.
 """
 from __future__ import annotations
@@ -46,10 +46,10 @@ from deepussim.render.physics import render_display
 from deepussim.reslice import cbct_on_us_grid
 from render_scan_animation import SKIN, TABLE, simplified_mesh, world_bounds
 
-W, H, BAR, FPS = 1920, 1080, 132, 30
-PH = H - 2 * BAR                               # picture height between the bars
-GAP = 12
-STRIP_H = 236                                  # US panels and their labels
+#: the 1080p layout (pixels); ``--scale 2`` doubles every size for 4K
+BASE = dict(W=1920, H=1080, BAR=132, GAP=12, STRIP_H=236)
+STEP_S = 0.005                                 # Genesis time step (s)
+SUBSTEPS = {30: 6, 60: 3}                      # steps per frame (the force servo was tuned at 6 / 30 fps)
 SECONDS = 15.0
 ORBIT = 6.5                                    # s: the camera's round trip ends at the filmed side
 SPLIT = (6.5, 7.4)                             # s: the real video slides in
@@ -174,6 +174,10 @@ def main() -> None:
     ap.add_argument("--force-n", type=float, default=5.0, help="contact force to hold (N)")
     ap.add_argument("--fov", type=float, default=34.0)
     ap.add_argument("--supersample", type=float, default=1.5)
+    ap.add_argument("--scale", type=int, default=1, choices=(1, 2), help="1: 1920 x 1080, 2: 3840 x 2160")
+    ap.add_argument("--fps", type=int, default=30, choices=(30, 60),
+                    help="60 shows every real-video frame twice and renders the simulation 3 steps apart")
+    ap.add_argument("--crf", type=int, default=19, help="H.264 quality (lower is better)")
     ap.add_argument("--faces", type=int, default=150_000, help="decimate the body surface to this")
     ap.add_argument("--backend", choices=("cpu", "gpu"), default="cpu", help="Genesis physics backend")
     ap.add_argument("--preview", type=float, nargs="+", default=None, metavar="T",
@@ -193,6 +197,10 @@ def main() -> None:
     from deepussim.sim import SceneConfig, UltrasoundScene
 
     # ---- layout --------------------------------------------------------------------------------
+    S, FPS = args.scale, args.fps
+    W, H, BAR, GAP, STRIP_H = (v * S for v in BASE.values())
+    PH = H - 2 * BAR                                       # picture height between the bars
+    substeps = SUBSTEPS[FPS]
     reader = imageio_ffmpeg.read_frames(str(args.real_video))
     real_size = next(reader)["size"]
     reader.close()
@@ -219,9 +227,9 @@ def main() -> None:
     strip_used = {sweep.frame_at(t) for t in times if t >= STRIP[0]}
     n_panels = 4 if args.cut else 3
     aspect = (c1 - c0) / (r1 - r0)
-    panel_h = STRIP_H - 30
+    panel_h = STRIP_H - 30 * S
     panel_w = round(panel_h * aspect)
-    fit = (left_w - 48 - (n_panels - 1) * 2 * GAP) // n_panels          # keep the strip inside the column
+    fit = (left_w - 48 * S - (n_panels - 1) * 2 * GAP) // n_panels          # keep the strip inside the column
     if panel_w > fit:
         panel_w, panel_h = fit, round(fit / aspect)
     cut = None
@@ -276,7 +284,7 @@ def main() -> None:
 
     pos0, look0 = camera_at(0.0)
     scene = UltrasoundScene(SceneConfig(
-        backend=args.backend, dt=0.005, phantom_mesh=str(mesh), phantom_pos=tuple(T[:3, 3]),
+        backend=args.backend, dt=STEP_S, phantom_mesh=str(mesh), phantom_pos=tuple(T[:3, 3]),
         phantom_quat=tuple(mat_to_quat(T[:3, :3])), phantom_color=SKIN, extras=[table],
         camera=dict(res=res, pos=tuple(pos0), lookat=tuple(look0), fov=args.fov),
         vis=dict(show_world_frame=False, shadow=True, background_color=(0.03, 0.04, 0.06),
@@ -291,12 +299,12 @@ def main() -> None:
     trail: list[np.ndarray] = []
 
     def follow(t: float) -> None:
-        """Track the sweep for one frame: 6 x 5 ms of simulation, the press depth servoed on the
-        (low-passed) contact force; record the probe's path."""
+        """Track the sweep for one frame (``substeps`` x 5 ms of simulation), the press depth servoed
+        on the low-passed contact force; record the probe's path."""
         nonlocal depth, f_filt
         target = sweep.world_pose(t)
         axial = target[:3, 2] / np.linalg.norm(target[:3, 2])
-        for _ in range(6):
+        for _ in range(substeps):
             cmd = target.copy()
             cmd[:3, 3] += depth * axial
             scene.set_probe_pose(cmd)
@@ -313,7 +321,7 @@ def main() -> None:
         if len(trail) > 1:
             pts = project(np.array(trail), pos, lookat, args.fov, img.size)
             layer = Image.new("L", img.size)
-            ImageDraw.Draw(layer).line([tuple(q) for q in pts], fill=255, width=max(2, int(2.5 * ss)))
+            ImageDraw.Draw(layer).line([tuple(q) for q in pts], fill=255, width=max(2, int(2.5 * ss * S)))
             al = np.asarray(layer, float)[..., None] / 255 * 0.55
             img = Image.fromarray((np.asarray(img, float) * (1 - al) + 240 * al).astype(np.uint8))
         return img
@@ -321,8 +329,8 @@ def main() -> None:
     # ---- compositing ---------------------------------------------------------------------------
     font_path = font_manager.findfont(font_manager.FontProperties(family="DejaVu Sans"))
     bold_path = font_manager.findfont(font_manager.FontProperties(family="DejaVu Sans", weight="bold"))
-    fonts = {"title": ImageFont.truetype(bold_path, 28), "small": ImageFont.truetype(font_path, 19),
-             "caption": ImageFont.truetype(font_path, 24), "label": ImageFont.truetype(font_path, 17)}
+    fonts = {"title": ImageFont.truetype(bold_path, 28 * S), "small": ImageFont.truetype(font_path, 19 * S),
+             "caption": ImageFont.truetype(font_path, 24 * S), "label": ImageFont.truetype(font_path, 17 * S)}
     real, real_fps = real_video_frames(args.real_video, (right_w, PH))
     real_len = len(real) / real_fps
     MUTED = (140, 146, 158)
@@ -348,32 +356,32 @@ def main() -> None:
         d = ImageDraw.Draw(pic)
         if strip > 0 and k in panels:
             x0 = (left_w - n_panels * panel_w - (n_panels - 1) * 2 * GAP) // 2
-            y = sim_vis + GAP + round((1 - strip) * 40)                       # rise as they fade in
+            y = sim_vis + GAP + round((1 - strip) * 40 * S)                       # rise as they fade in
             for i, (panel, label) in enumerate(zip(panels[k], labels)):
                 px = x0 + i * (panel_w + 2 * GAP)
                 region = pic.crop((px, y, px + panel_w, y + panel_h))
                 pic.paste(Image.blend(region, panel, strip), (px, y))
                 tw = d.textlength(label, font=fonts["label"])
-                d.text((px + (panel_w - tw) / 2, y + panel_h + 6), label, font=fonts["label"],
+                d.text((px + (panel_w - tw) / 2, y + panel_h + 6 * S), label, font=fonts["label"],
                        fill=tuple(int(c * strip) for c in (150, 156, 168)))
         canvas = Image.new("RGB", (W, H), (6, 7, 10))
         fade = float(min(1.0, t / 0.6, (SECONDS - t) / 0.6)) if args.preview is None else 1.0
         canvas.paste(Image.fromarray((np.asarray(pic, float) * max(fade, 0.0)).astype(np.uint8)), (0, BAR))
         d = ImageDraw.Draw(canvas)
-        d.text((48, (BAR - 32) / 2), "DeepUS-Sim", font=fonts["title"], fill=(236, 238, 242))
-        y_head = (BAR - 22) / 2
+        d.text((48 * S, (BAR - 32 * S) / 2), "DeepUS-Sim", font=fonts["title"], fill=(236, 238, 242))
+        y_head = (BAR - 22 * S) / 2
         sim_label = "simulation  ·  Genesis + CBCT"
-        x_sim, a_head = (W - 48, 1 - 2 * split) if split < 0.5 else (left_w - 24, 2 * split - 1)  # out, then in
+        x_sim, a_head = (W - 48 * S, 1 - 2 * split) if split < 0.5 else (left_w - 24 * S, 2 * split - 1)  # out, then in
         d.text((x_sim - d.textlength(sim_label, font=fonts["small"]), y_head), sim_label, font=fonts["small"],
                fill=tuple(int(c * a_head) for c in MUTED))
         if split >= 0.5:
-            d.text((left_w + GAP + 24, y_head), "real robot  ·  data collection", font=fonts["small"],
+            d.text((left_w + GAP + 24 * S, y_head), "real robot  ·  data collection", font=fonts["small"],
                    fill=tuple(int(c * a_head) for c in MUTED))
         for c0_, c1_, text in CAPTIONS:
             if c0_ <= t <= c1_ or (args.preview is not None and c0_ <= t <= c1_ + 0.5):
                 a = 1.0 if args.preview is not None else float(min(1.0, (t - c0_) / 0.3, (c1_ - t) / 0.3))
                 tw = d.textlength(text, font=fonts["caption"])
-                d.text(((W - tw) / 2, H - BAR + (BAR - 28) / 2), text, font=fonts["caption"],
+                d.text(((W - tw) / 2, H - BAR + (BAR - 28 * S) / 2), text, font=fonts["caption"],
                        fill=tuple(int(228 * a) for _ in range(3)))
         return np.asarray(canvas)
 
@@ -394,7 +402,7 @@ def main() -> None:
 
     proc = subprocess.Popen([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "rawvideo",
                              "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-c:v", "libx264",
-                             "-crf", "19", "-preset", "slow", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                             "-crf", str(args.crf), "-preset", "slow", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
                              str(args.out.with_suffix(".mp4"))], stdin=subprocess.PIPE)
     n = int(round(SECONDS * FPS))
     step, gif = max(1, round(FPS / args.gif_fps)), []

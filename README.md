@@ -14,10 +14,11 @@
 <a href="docs/assets/trailer.mp4"><img src="docs/assets/trailer.gif" width="100%" alt="The FR3 replaying a recorded sweep in Genesis, the real robot collecting data, and the simulated against the real ultrasound"/></a>
 
 <sub>The FR3 replays a recorded, registered sweep in Genesis on the phantom built from its CBCT, force-servoed
-onto the skin (median 4.6 N); the US plane is drawn where it cuts the body. The real robot slides in, filmed
+onto the skin (median 4.3 N); the US plane is drawn where it cuts the body. The real robot slides in, filmed
 from the same side during data collection (not the same sweep). Below: at each recorded pose, the CBCT on
 the US plane, the physics-based and the learned (CUT) US, and the real B-mode.
-<a href="docs/assets/trailer.mp4">Full video (1080p)</a> &middot; <code>scripts/render_trailer.py</code>;
+<a href="docs/assets/trailer.mp4">Full video (1080p, 60 fps)</a> &middot; <a href="docs/assets/trailer_4k.mp4">4K</a>
+&middot; <code>scripts/render_trailer.py</code>;
 the robot-side animation is <a href="docs/assets/scan.gif">scan.gif</a>.</sub>
 
 </div>
@@ -242,7 +243,7 @@ a CPU; a GPU adds shadows):
 
 ```bash
 python scripts/render_trailer.py --mesh data/cbct/phantom_surface.stl --real-video robot.mov \
-    --cut runs/cut_paired/generator.pt --out docs/assets/trailer
+    --cut runs/cut_paired/generator.pt --fps 60 --out docs/assets/trailer          # --scale 2: 4K
 ```
 
 ## Technical details
