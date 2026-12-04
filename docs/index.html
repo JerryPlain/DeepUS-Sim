@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DeepUS-Sim · interactive demo</title>
+    <meta name="description" content="Place an ultrasound probe on a phantom built from its CT, tilt it, and watch the simulated ultrasound form live in the browser." />
+    <link rel="stylesheet" href="demo/demo.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <main class="page">
+      <nav class="pills">
+        <a class="pill" href="https://github.com/JerryPlain/DeepUS-Sim">GitHub</a>
+        <span class="pill">CBCT → ultrasound</span>
+        <span class="pill">Physics B-mode</span>
+        <span class="pill">Runs in your browser</span>
+      </nav>
+      <h1>DeepUS-Sim</h1>
+      <p class="lead">
+        A robotic ultrasound simulator built from one CT of a phantom. Put the probe anywhere on the skin and tilt it: the CT is cut
+        along the probe's plane and turned into ultrasound, live.
+      </p>
+
+      <p class="standin-note">
+        Preview: a synthetic abdomen stands in for the phantom until its CT is exported with
+        <code>scripts/export_web_demo.py</code>.
+      </p>
+
+      <section class="stage">
+        <div class="view" id="view">
+          <div class="view__status">
+            <span class="tag" id="coverage">Loading the CT…</span>
+            <span class="tag" id="tilt-status"></span>
+          </div>
+          <p class="view__hint" id="hint">Click the skin to place the probe · drag the probe to slide it · drag elsewhere to turn the view</p>
+        </div>
+
+        <div class="images">
+          <figure class="panel panel--main">
+            <figcaption>
+              <span>Simulated ultrasound</span>
+              <label class="toggle"><input type="checkbox" id="outline" /> show the liver</label>
+            </figcaption>
+            <canvas id="us"></canvas>
+            <div class="stages" role="tablist" aria-label="Show a stage of the physics model">
+              <button type="button" class="is-on" data-stage="bmode">B-mode</button>
+              <button type="button" data-stage="reflection">Reflection</button>
+              <button type="button" data-stage="backscatter">Backscatter</button>
+              <button type="button" data-stage="attenuation">Attenuation</button>
+              <button type="button" data-stage="shadow">Shadowing</button>
+              <button type="button" data-stage="envelope">Envelope</button>
+            </div>
+          </figure>
+          <div class="images__row">
+            <figure class="panel">
+              <figcaption><span>CT on the probe plane</span></figcaption>
+              <canvas id="ct"></canvas>
+            </figure>
+            <figure class="panel panel--real" id="real-box">
+              <figcaption><span class="only-frames">Real ultrasound</span><span class="no-frames">Liver label</span></figcaption>
+              <img id="real" alt="The real ultrasound frame recorded at this pose" hidden />
+              <canvas id="labels" class="no-frames"></canvas>
+              <p class="panel__note only-frames" id="real-note">Pick a recorded frame to compare</p>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section class="controls">
+        <div class="card">
+          <div class="card__head">
+            <h2>Probe</h2>
+            <button type="button" class="link" id="reset-tilt">Reset</button>
+          </div>
+          <label class="slider"><span class="slider__label">Spin</span><input type="range" id="spin" min="-90" max="90" step="1" value="0" /><output id="spin-v">0°</output></label>
+          <label class="slider slider--band"
+            ><span class="slider__label">Tilt across <small id="across-lim"></small></span><input type="range" id="across" min="-40" max="40" step="1" value="0" /><output
+              id="across-v"
+              >0°</output
+            ></label
+          >
+          <label class="slider slider--band"
+            ><span class="slider__label">Tilt along <small id="along-lim"></small></span><input type="range" id="along" min="-30" max="30" step="1" value="0" /><output
+              id="along-v"
+              >0°</output
+            ></label
+          >
+          <p class="card__note">The shaded band is the tilt range used to generate new views from the real poses.</p>
+          <div class="only-frames">
+            <h3>Recorded frames</h3>
+            <p class="card__note">Jump onto a pose the robot really scanned, and compare with the real image.</p>
+            <div class="chips" id="frames"></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card__head">
+            <h2>Physics</h2>
+            <button type="button" class="link" id="reset-physics">Reset</button>
+          </div>
+          <div id="physics"></div>
+        </div>
+      </section>
+
+      <section class="how">
+        <h2>How the image is made</h2>
+        <ol>
+          <li>
+            <strong>Cut the CT.</strong> The probe's pose fixes a fan-shaped plane. The CT is sampled on it, on the same pixel grid as
+            the real scanner, so simulation and real frames line up pixel for pixel.
+          </li>
+          <li>
+            <strong>Walk down every scan line.</strong> Interfaces reflect, tissue scatters, sound fades with depth, and bone or gas
+            casts a shadow below it. Speckle and log compression give the familiar look. Switch the stages above to see each step.
+          </li>
+          <li>
+            <strong>Compare with reality.</strong> At the recorded poses the real frame sits next to the simulation: the anatomy lines
+            up, the texture is where simulation still falls short.
+          </li>
+        </ol>
+        <p class="fine">
+          The CT covers a small volume, so the fan turns black where it leaves it. Tilted views beyond the shaded range have not been
+          checked against real ultrasound. The demo ships a reduced copy of the data: the CT at 1 mm and 8 bits, only the liver
+          label and a few real frames.
+        </p>
+      </section>
+
+      <footer class="foot">
+        <a href="https://github.com/JerryPlain/DeepUS-Sim">Code on GitHub</a>
+        <span>·</span>
+        <a href="assets/trailer.mp4">Trailer</a>
+      </footer>
+    </main>
+    <script type="module" src="demo/app.js"></script>
+  </body>
+</html>

@@ -21,6 +21,9 @@ the US plane, the physics-based and the learned (CUT) US, and the real B-mode.
 &middot; <code>scripts/render_trailer.py</code>;
 the robot-side animation is <a href="docs/assets/scan.gif">scan.gif</a>.</sub>
 
+**[Interactive demo](https://jerryplain.github.io/DeepUS-Sim/)**: place the probe on the phantom, tilt it, and watch
+the ultrasound form from the CT in your browser.
+
 </div>
 
 DeepUS-Sim asks whether **one CT and a handful of robot-collected ultrasound sweeps** of the same
