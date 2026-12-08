@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""The CT -> US figure of the README: the three renderers on one registered frame (PDF + PNG).
+"""The CBCT -> US figure of the README: the three renderers on one registered frame (PDF + PNG).
 
     row 1  physics, step by step: the CBCT on the US grid, (1) reflection at interfaces,
            (2) + diffuse backscatter, (3-4) x depth attenuation and shadowing, (5) x speckle,
@@ -34,7 +34,7 @@ from deepussim.viz.style import TYPE, WIDTH, apply_style, save
 BOLD = FontProperties(fname=str(Path(mpl.get_data_path()) / "fonts" / "ttf" / "cmb10.ttf"))
 INK, MUTED = "#1f2430", "#5b6270"
 ROWS = [("physics", "interpretable acoustics, no training", INK),
-        ("CUT", "learned CT-to-US translation", INK),
+        ("CUT", "learned CBCT-to-US translation", INK),
         ("physics-refined", "physics first, learned texture on top", INK)]
 
 
@@ -78,7 +78,7 @@ def main() -> None:
     refined = stretch(NeuralRenderer(args.refined, "cpu")(phys), support)
     ct_show = np.clip(cbct / max(np.percentile(cbct[support], 99.5), 1e-6), 0, 1) * support
 
-    physics_row = [("CT on the US grid", ct_show),
+    physics_row = [("CBCT on the US grid", ct_show),
                    ("1  reflection", log_view(st["reflection"], support)),
                    ("2  + backscatter", log_view(st["reflection"] + st["backscatter"], support)),
                    (r"3-4  $\times$ attenuation, shadow", log_view(st["envelope"], support)),
@@ -127,7 +127,7 @@ def main() -> None:
 
     # rows 2-3: learned generators, drawn as a box spanning the middle columns
     for r, (src_label, src, out, note) in enumerate(
-            [("CT on the US grid", ct_show, cut, "generator trained on 150 registered real frames: "
+            [("CBCT on the US grid", ct_show, cut, "generator trained on 150 registered real frames: "
               r"PatchGAN + PatchNCE + L1 to the real frame"),
              ("physics B-mode", stretch(phys, support), refined, "the same generator, trained with the physics "
               "B-mode as input: it only adds texture")], start=1):

@@ -1,10 +1,10 @@
 """LC2 registration: refine the calibrated probe poses of a sweep against the CBCT.
 
-**Metric.** US brightness is not a linear function of CT intensity, but *locally* a US patch
-is well explained by a linear combination of the CT intensity and its gradient magnitude
+**Metric.** US brightness is not a linear function of CBCT intensity, but *locally* a US patch
+is well explained by a linear combination of the CBCT intensity and its gradient magnitude
 (Wein et al., MICCAI 2008/2013)::
 
-    US ~= a * CT + b * |grad CT| + c          (a, b, c fit per local window)
+    US ~= a * CBCT + b * |grad CBCT| + c          (a, b, c fit per local window)
 
 LC2 is the share of US variance this explains, averaged over windows weighted by their US
 variance (textured regions count, black background does not). LC2 is in [0, 1].

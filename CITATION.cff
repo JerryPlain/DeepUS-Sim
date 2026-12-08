@@ -8,7 +8,7 @@ authors:
 repository-code: "https://github.com/JerryPlain/DeepUS-Sim"
 license: MIT
 date-released: 2026-12-02
-abstract: "DeepUS-Sim registers robot-collected ultrasound sweeps to the CBCT of a phantom, renders new labelled ultrasound views from the CT with physics-based and learned renderers, and tests whether they help liver segmentation on real scans."
+abstract: "DeepUS-Sim registers robot-collected ultrasound sweeps to the CBCT of a phantom, renders new labelled ultrasound views from the CBCT with physics-based and learned renderers, and tests whether they help liver segmentation on real scans."
 keywords:
   - "robotic ultrasound"
   - "ultrasound simulation"

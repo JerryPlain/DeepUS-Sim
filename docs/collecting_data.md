@@ -6,11 +6,11 @@ before the session.
 
 ## Before you start
 
-1. **One phantom for both modalities.** It must be echogenic *and* CT-visible; scan and sweep the
+1. **One phantom for both modalities.** It must be echogenic *and* visible in the CBCT; scan and sweep the
    very same object.
-2. **Fiducials during the CT.** If you want a fiducial-based placement, attach at least four
-   non-coplanar, asymmetric, low-artifact markers (glass or ceramic, not metal) *before* the CT.
-3. **Nothing moves.** Do not move or deform the phantom between the CT and the robot session,
+2. **Fiducials during the CBCT.** If you want a fiducial-based placement, attach at least four
+   non-coplanar, asymmetric, low-artifact markers (glass or ceramic, not metal) *before* the CBCT.
+3. **Nothing moves.** Do not move or deform the phantom between the CBCT and the robot session,
    do not re-seat the probe in its holder, and do not re-home the robot base.
 4. **Time synchronisation.** Every image must be matched to a pose. Record both streams with
    header stamps from one clock (e.g. one ROS master); if that is impossible, add a shared event
@@ -24,7 +24,7 @@ before the session.
 
 | Source | Content | Used for |
 |---|---|---|
-| CT | the full DICOM series (not screenshots), covering the phantom | volume, labels, surface mesh |
+| CBCT | the full DICOM series (not screenshots), covering the phantom | volume, labels, surface mesh |
 | US | B-mode frames + stamps; the scanner's pixel spacing (mm/px) | fan fit, registration, renderer |
 | Robot | flange pose `T_base<-flange` + stamps (joint angles if possible) | the geometric chain |
 | Robot | external wrench + stamps, with its frame | force realism (optional) |

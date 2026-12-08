@@ -1,4 +1,4 @@
-// The simulator, in the browser: the CT sampled along the probe's fan
+// The simulator, in the browser: the CBCT sampled along the probe's fan
 // (src/deepussim/reslice.py) and the physics B-mode model applied down every
 // scan line (src/deepussim/render/physics.py). Images come out on the real
 // scanner's display grid (configs/us_fan.json), at half resolution, so they
@@ -146,7 +146,7 @@ export class Simulator {
     }
   }
 
-  // sample the CT (trilinear), the labels (nearest) and the speckle field along the fan
+  // sample the CBCT (trilinear), the labels (nearest) and the speckle field along the fan
   sample(T) {
     const { vol, nLat, nAx, r0, depth, ctPolar, inside, label, noise } = this;
     const { ni, nj, nk, ct, labels, inv: M } = vol;
@@ -188,7 +188,7 @@ export class Simulator {
           covered++;
           label[q] = labels[Math.round(vi) + ni * Math.round(vj) + nij * Math.round(vk)];
         }
-        // log-normal speckle on a 0.35 mm grid fixed in the CT, so it moves with the tissue
+        // log-normal speckle on a 0.35 mm grid fixed in the CBCT, so it moves with the tissue
         const h1 = hash3(Math.round(px / 0.35), Math.round(py / 0.35), Math.round(pz / 0.35));
         const h2 = hash3(h1 & 0xffff, h1 >>> 16, 0x9e37);
         const u1 = (h1 + 1) / 4294967297;
@@ -311,7 +311,7 @@ export class Simulator {
     }
   }
 
-  // robust 0.5 / 99.5 percentile stretch of the CT inside the volume (reslice.normalize_image)
+  // robust 0.5 / 99.5 percentile stretch of the CBCT inside the volume (reslice.normalize_image)
   ctStretch() {
     const hist = new Uint32Array(256);
     let n = 0;

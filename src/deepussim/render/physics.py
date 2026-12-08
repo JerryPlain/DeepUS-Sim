@@ -104,7 +104,7 @@ def bmode(intensity: np.ndarray, depth_mm: np.ndarray, params: PhysicsParams | N
 def couple_to_skin(sector: np.ndarray, support: np.ndarray, rel_threshold: float = 0.5) -> np.ndarray:
     """Fill the air between the probe face and the skin with the first tissue value of each line.
 
-    A real probe indents the tissue and is acoustically coupled (gel), but a rigid CT slice keeps
+    A real probe indents the tissue and is acoustically coupled (gel), but a rigid CBCT slice keeps
     an air gap under the edges of the curved face. Left as air, the skin becomes a near-total
     reflector whose shadow stripes every scan line; filled, the beam enters the tissue directly.
     """

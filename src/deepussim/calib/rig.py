@@ -22,7 +22,7 @@ Only two links are calibrated constants (both in **metres**):
 
 The remaining residual (a few mm to ~1 cm) is removed per sweep by LC2 (:mod:`deepussim.lc2`).
 
-Frames: ``world == robot base``; ``cbct == phantom`` (the CT is rigidly attached to it). The
+Frames: ``world == robot base``; ``cbct == phantom`` (the CBCT is rigidly attached to it). The
 CBCT frame is DICOM-LPS millimetres; poses handed to the reslicer are ``T_cbct_from_probe``
 in **millimetres**.
 """

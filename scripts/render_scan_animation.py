@@ -82,7 +82,7 @@ def compose(sim: np.ndarray, us: np.ndarray, force: float, idx: int, n: int, fon
     d = ImageDraw.Draw(canvas)
     f = ImageFont.truetype(font_path, 19)
     fs = ImageFont.truetype(font_path, 16)
-    d.text((8, 7), "Genesis: Franka FR3 scanning the CT phantom", fill=(34, 34, 34), font=f)
+    d.text((8, 7), "Genesis: Franka FR3 scanning the CBCT phantom", fill=(34, 34, 34), font=f)
     d.text((sim.shape[1] + gap + 8, 7), "Simulated US + free liver label", fill=(34, 34, 34), font=f)
     y = head + H + foot // 2                                  # footer: force readout and progress
     d.text((8, y), f"contact force {force:4.1f} N", fill=(34, 34, 34), font=fs, anchor="lm")

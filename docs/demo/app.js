@@ -1,5 +1,5 @@
 // The demo page: a 3D phantom with a probe you can place and tilt, and the
-// ultrasound simulated live from the CT plane it cuts (sim.js).
+// ultrasound simulated live from the CBCT plane it cuts (sim.js).
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { DEFAULT_PARAMS, Simulator, loadData } from "./sim.js";
@@ -15,7 +15,7 @@ document.body.classList.toggle("has-frames", frames.length > 0);
 document.body.classList.toggle("standin", !!meta.standin);
 
 const state = {
-  pos: null, // probe face centre (CT mm)
+  pos: null, // probe face centre (CBCT mm)
   base: null, // Matrix4 rotation the tilts are applied to
   spin: 0,
   across: 0,
@@ -415,7 +415,7 @@ frames.forEach((fr, i) => {
 function status() {
   const cov = Math.round(sim.coverage * 100);
   const cv = $("#coverage");
-  cv.textContent = `Fan inside the CT: ${cov}%`;
+  cv.textContent = `Fan inside the CBCT: ${cov}%`;
   cv.classList.toggle("is-warn", cov < 90);
   const inRange = Math.abs(state.across) <= meta.tilt_deg.across + 1e-6 && Math.abs(state.along) <= meta.tilt_deg.along + 1e-6;
   const tl = $("#tilt-status");

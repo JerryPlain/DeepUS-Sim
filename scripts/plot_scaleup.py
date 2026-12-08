@@ -1,15 +1,15 @@
 #!/usr/bin/env python
 """The scale-up figure of the README: why registered real frames let the simulator multiply data.
 
-    1 one registered real frame: the US image and its pose in the CT
-    2 the same contact point in the simulator, as a cross-section through the CT across the probe:
+    1 one registered real frame: the US image and its pose in the CBCT
+    2 the same contact point in the simulator, as a cross-section through the CBCT across the probe:
       the real imaging plane and the tilted planes that the simulator can cut there
-    3 the simulated US of some of those planes, each with its liver label from the CT
+    3 the simulated US of some of those planes, each with its liver label from the CBCT
     4 the funnel from 15 real sweeps to the generated set
 
     python scripts/plot_scaleup.py --cut runs/cut_paired/generator.pt --out docs/assets/scaleup
 
-The share of candidate poses that stay inside the CT is cached in ``--cache`` (about a minute).
+The share of candidate poses that stay inside the CBCT is cached in ``--cache`` (about a minute).
 """
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ def stretch(img: np.ndarray, support: np.ndarray) -> np.ndarray:
 
 
 def renderable_share(args) -> tuple[int, int]:
-    """``(candidates, inside)``: tilted candidate poses and those with >= 90 % of the fan in the CT."""
+    """``(candidates, inside)``: tilted candidate poses and those with >= 90 % of the fan in the CBCT."""
     if args.cache.exists():
         d = json.loads(args.cache.read_text())
         return d["candidates"], d["inside"]
@@ -72,7 +72,7 @@ def renderable_share(args) -> tuple[int, int]:
 
 
 def cross_section(volume, labels, pose, u, w):
-    """CT and liver on the plane through the probe face spanned by the probe's y and z (beam) axes."""
+    """CBCT and liver on the plane through the probe face spanned by the probe's y and z (beam) axes."""
     U, Wd = np.meshgrid(u, w)
     pts = (pose[:3, 3] + U[..., None] * pose[:3, 1] + Wd[..., None] * pose[:3, 2]).reshape(-1, 3)
     ct = map_coordinates(volume.data.astype(np.float32), volume.mm_to_voxel(pts).T, order=1,
@@ -147,7 +147,7 @@ def main() -> None:
     ax.imshow(real[box], cmap="gray", vmin=0, vmax=1, interpolation="lanczos")
     ax.set_axis_off()
 
-    # (b) cross-section through the CT across the probe, with the imaging planes
+    # (b) cross-section through the CBCT across the probe, with the imaging planes
     ax = fig.add_axes((fx(xb), fy(base + 0.2), fx(wb), fy(hb)))
     show = np.clip((ct - 15000) / (27000 - 15000), 0, 1)
     ax.imshow(show, cmap="gray", extent=(u[0], u[-1], w[-1], w[0]), vmin=0, vmax=1, interpolation="lanczos")
@@ -190,9 +190,9 @@ def main() -> None:
                                        color=INK))
     for x, wd, head, sub in ((xa, wa, "(a) a registered real frame", "one of 150, from 15 robotic sweeps"),
                              (xb, wb, "(b) new imaging planes at its contact point",
-                              "cross-section through the CT across the probe; cyan: liver"),
+                              "cross-section through the CBCT across the probe; cyan: liver"),
                              (xc, 2 * tw + 0.08, "(c) the simulated views",
-                              "each with its liver label from the CT, no annotation")):
+                              "each with its liver label from the CBCT, no annotation")):
         fig.text(fx(x + wd / 2), fy(cap - 0.1), head, ha="center", va="top", fontsize=TYPE["small"], color=INK)
         fig.text(fx(x + wd / 2), fy(cap - 0.23), sub, ha="center", va="top", fontsize=TYPE["tiny"], color=MUTED)
     save(fig, args.out)

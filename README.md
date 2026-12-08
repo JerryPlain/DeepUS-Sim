@@ -22,17 +22,17 @@ the US plane, the physics-based and the learned (CUT) US, and the real B-mode.
 the robot-side animation is <a href="docs/assets/scan.gif">scan.gif</a>.</sub>
 
 **[Interactive demo](https://jerryplain.github.io/DeepUS-Sim/)**: place the probe on the phantom, tilt it, and watch
-the ultrasound form from the CT in your browser.
+the ultrasound form from the CBCT in your browser.
 
 </div>
 
-DeepUS-Sim asks whether **one CT and a handful of robot-collected ultrasound sweeps** of the same
+DeepUS-Sim asks whether **one cone-beam CT (CBCT) and a handful of robot-collected ultrasound sweeps** of the same
 phantom can be turned into **many labelled ultrasound images that help a model on real data**. It runs
 one loop, **Real &rarr; Sim &rarr; Real**:
 
-1. **Real &rarr; Sim.** Every real US frame is registered to the CT, so the simulator knows which CT
+1. **Real &rarr; Sim.** Every real US frame is registered to the CBCT, so the simulator knows which CBCT
    plane each frame shows.
-2. **Sim.** Ultrasound is rendered from any CT plane (three renderers), and the data is scaled up by
+2. **Sim.** Ultrasound is rendered from any CBCT plane (three renderers), and the data is scaled up by
    tilting the probe at real contact points. Every generated view comes with its pose and an organ
    label for free.
 3. **Sim &rarr; Real.** The generated images are checked for realism, added to the training set of a
@@ -43,16 +43,16 @@ one loop, **Real &rarr; Sim &rarr; Real**:
 
 ## Highlights
 
-- **Pixel-aligned real-to-sim.** The probe fan is fitted from B-mode frames and the CT is sampled
-  *directly on the US pixel grid*, so CT, labels and the real frame line up by construction.
+- **Pixel-aligned real-to-sim.** The probe fan is fitted from B-mode frames and the CBCT is sampled
+  *directly on the US pixel grid*, so CBCT, labels and the real frame line up by construction.
 - **Registration that respects the skin.** Every in-contact frame touched the skin, so the probe face
-  must lie on the CT body surface. Enforcing this removes a 10 cm error of the measured placement; one
+  must lie on the CBCT body surface. Enforcing this removes a 10 cm error of the measured placement; one
   bounded rigid LC2 correction per sweep removes the rest.
 - **Three renderers on one interface.** An interpretable *physics* B-mode model, a learned *CUT*
   translator, and *physics-refined* (physics first, learned texture on top).
 - **Scale-up that stays valid.** New views come from tilting the probe at real contact points: new
-  anatomy is cut while the fan stays inside the CT and the probe orientation stays close to how it
-  was really held. Labels are projected from the CT for free.
+  anatomy is cut while the fan stays inside the CBCT and the probe orientation stays close to how it
+  was really held. Labels are projected from the CBCT for free.
 - **US-specific quality checks.** Depth attenuation, frame diversity and a real-vs-generated classifier
   catch renderers that look plausible but are not real-like, including one that collapsed.
 - **Robot in the loop (optional).** A Franka FR3 with the real probe mesh can force-servo onto the
@@ -60,15 +60,15 @@ one loop, **Real &rarr; Sim &rarr; Real**:
 
 ## How it works
 
-### 1 &nbsp; Real &rarr; Sim: register every frame to the CT
+### 1 &nbsp; Real &rarr; Sim: register every frame to the CBCT
 
 Phantom study: one abdominal CBCT (0.81 mm), 15 robotic sweeps (6 309 frames), a Franka FR3 with a
 convex probe.
 
 <p align="center"><img src="docs/assets/overview.png" width="100%" alt="Registered frames through the simulator"/></p>
 
-<sub>Two registered frames: (a) real B-mode; (b) CT sampled on the US grid at the registered pose; (c) the
-liver label projected from the CT; (d)&ndash;(e) simulated US; (f) the same contact point with the probe
+<sub>Two registered frames: (a) real B-mode; (b) CBCT sampled on the US grid at the registered pose; (c) the
+liver label projected from the CBCT; (d)&ndash;(e) simulated US; (f) the same contact point with the probe
 tilted, a view that was never recorded.</sub>
 
 | Stage | Result |
@@ -77,25 +77,27 @@ tilted, a view that was never recorded.</sub>
 | Skin seat | the measured placement put the in-contact probe faces **101 mm inside the body** (IQR 98.5-104 mm, 557 frames); one translation along the beam puts them on the skin |
 | LC2 registration (150 frames, 10 per sweep) | LC2 0.254 &rarr; **0.314** (0.127 &rarr; 0.225 without the skin seat); median correction 6.3 mm / 6.5&deg;; probe faces 1 mm from the skin (median) |
 
-### 2 &nbsp; Sim: from CT to ultrasound
+### 2 &nbsp; Sim: from CBCT to ultrasound
 
-A CT measures X-ray attenuation, not acoustic impedance, so no CT slice *is* an ultrasound image.
-DeepUS-Sim converts the CT plane under the probe in three ways:
+A CBCT measures X-ray attenuation, not acoustic impedance, so no CBCT slice *is* an ultrasound image.
+Unlike a diagnostic CT, its intensities are not calibrated Hounsfield units, so nothing here assumes HU:
+every slice is percentile-normalised, and the skin threshold lies midway between air and tissue.
+DeepUS-Sim converts the CBCT plane under the probe in three ways:
 
-<p align="center"><img src="docs/assets/renderers.png" width="100%" alt="Three ways from CT to ultrasound"/></p>
+<p align="center"><img src="docs/assets/renderers.png" width="100%" alt="Three ways from CBCT to ultrasound"/></p>
 
-- **physics** treats CT intensity as an impedance proxy and walks down every scan line: reflection
+- **physics** treats CBCT intensity as an impedance proxy and walks down every scan line: reflection
   at interfaces, diffuse backscatter, round-trip attenuation with gain compensation, shadowing behind
   strong reflectors, multiplicative speckle and log compression. No training; every step is visible.
-- **CUT** learns the CT-to-US mapping from the 150 registered frames (contrastive unpaired translation
+- **CUT** learns the CBCT-to-US mapping from the 150 registered frames (contrastive unpaired translation
   with a weak L1 to the registered real frame).
 - **physics-refined** feeds the physics B-mode to the same generator, which then only has to add
   texture.
 
 ### 3 &nbsp; Sim: scale up by tilting the probe
 
-In the simulator any plane through the CT can be cut, but a cut is only useful data if three things
-hold: the fan stays **inside the CT** (it covers a small volume that the real sweeps already
+In the simulator any plane through the CBCT can be cut, but a cut is only useful data if three things
+hold: the fan stays **inside the CBCT** (it covers a small volume that the real sweeps already
 traversed), the probe could **physically be there** (on the skin, reachable), and the view stays
 **close to how the probe was really held** (the renderers learned from those poses). Moving the probe
 to new places breaks the first; tilting it at a real contact point keeps all three and still cuts new
@@ -104,7 +106,7 @@ anatomy.
 <p align="center"><img src="docs/assets/scaleup.png" width="100%" alt="Scaling up by tilting the probe at real contact points"/></p>
 
 Each of the 15 sweeps is resampled to 16 poses and tilted by &plusmn;8, 16 and 24&deg; across the probe and
-0 / &plusmn;12&deg; along it: 4 320 candidate views. Views whose fan is less than 90 % inside the CT are
+0 / &plusmn;12&deg; along it: 4 320 candidate views. Views whose fan is less than 90 % inside the CBCT are
 dropped (3 788 remain), and the 16 sweeps with the newest beam directions are kept: **236 views, 26.5&deg;
 from the nearest real beam on average, with half of the image content new** (1 - NCC = 0.53). Every
 view is rendered and labelled automatically; the denser the tilt grid, the more views.
@@ -149,7 +151,7 @@ Real frames alone reach Dice 0.460 &plusmn; 0.008 and NSD@3 mm 0.333 &plusmn; 0.
   convolutional head (BCE + soft Dice, 60 epochs), so the result reflects the data rather than model
   capacity. Training: 40 liver-positive and 40 negative real frames from 10 sweeps, plus the 236
   generated frames. Test: 290 real frames from 5 held-out sweeps (2, 5, 6, 11, 14). NSD@3 mm is the
-  primary score because the reference labels are projected from the CT through the registration, not
+  primary score because the reference labels are projected from the CBCT through the registration, not
   drawn by hand.
 - **Checkpoint selection** uses Dice on the test frames, the same rule for every arm: the comparison is
   fair, the absolute numbers are optimistic.
@@ -265,14 +267,14 @@ p_cbct = T_cbct<-world · T_world<-ee(t) · T_ee<-probe · T_probe<-pixel · p_p
 183 mm stand-off) and the placement are calibrated constants. The placement combines the measured
 phantom pose, a belly-up lie-down Rx(90°)·Rz(180°), and a *skin seat*: without it every
 in-contact probe face lands ~10 cm inside the body, so one translation along the beam moves the
-faces onto the CT skin, where the real probe was. The fan maps display pixels to probe
+faces onto the CBCT skin, where the real probe was. The fan maps display pixels to probe
 millimetres with a pure scale-and-shift, `x = (col - apex_x)·s`, `z = (row - apex_y)·s - r0`.
 </details>
 
 <details>
 <summary><b>LC2 registration</b></summary>
 
-LC2 (Wein et al.) explains each local US patch as `a·CT + b·|∇CT| + c` and reports the
+LC2 (Wein et al.) explains each local US patch as `a·CBCT + b·|∇CBCT| + c` and reports the
 variance-weighted share of US variance explained. Starting from the calibrated poses, a bounded
 Powell search (±15 mm, ±15°) finds one rigid correction per sweep that maximises the mean LC2 of
 10 frames. Fan coverage is reported alongside LC2: on a low-texture phantom, LC2 can be "gamed" by

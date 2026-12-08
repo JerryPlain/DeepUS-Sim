@@ -3,9 +3,9 @@
 Writes ``docs/demo/data/``::
 
     meta.json       grid, US fan, tilt limits, recorded sweeps, label names
-    ct.bin.gz       uint8 CT on isotropic voxels (default 1 mm), cropped to the phantom
+    ct.bin.gz       uint8 CBCT on isotropic voxels (default 1 mm), cropped to the phantom
     labels.bin.gz   uint8 label map holding only the kept organs (default: the liver)
-    surface.bin     phantom surface: float32 xyz (CT mm) + uint32 triangle indices
+    surface.bin     phantom surface: float32 xyz (CBCT mm) + uint32 triangle indices
     frames/*.jpg    a few real B-mode frames per sweep at half resolution
 
 Only a reduced copy is exported, never the full dataset: coarser voxels, 8-bit intensity,
@@ -14,7 +14,7 @@ one organ label and a handful of frames.
     python scripts/export_web_demo.py              # from data/ (needs SimpleITK)
     python scripts/export_web_demo.py --standin    # a synthetic abdomen, no data needed
 
-The demo samples the CT along the probe's fan in the browser and renders it with the same
+The demo samples the CBCT along the probe's fan in the browser and renders it with the same
 physics model as ``deepussim.render.physics``.
 """
 from __future__ import annotations
@@ -306,7 +306,7 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=OUT)
     args = ap.parse_args()
     if args.voxel_mm < 1.0:
-        ap.error("--voxel-mm below 1 mm would export close to the full-resolution CT")
+        ap.error("--voxel-mm below 1 mm would export close to the full-resolution CBCT")
     args.out.mkdir(parents=True, exist_ok=True)
 
     if args.standin:

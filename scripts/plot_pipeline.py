@@ -5,8 +5,8 @@
         --refined runs/cut_physics_refined/generator.pt --out docs/assets/pipeline
 
 Real -> Sim    1 collect     a CBCT slice and a real B-mode frame of a robotic sweep
-               2 register    every frame aligned to the CT (CT / US checkerboard, fitted fan)
-Sim            3 render      CT -> US: physics | CUT | physics-refined
+               2 register    every frame aligned to the CBCT (CBCT / US checkerboard, fitted fan)
+Sim            3 render      CBCT -> US: physics | CUT | physics-refined
                4 scale       tilted imaging planes at one real contact point
 Sim -> Real    5 check       deep-field confidence of real and generated US
                6 use         a real test frame and its liver label: generated frames join the training
@@ -42,8 +42,8 @@ INK, MUTED = "#1f2430", "#5b6270"
 ZONES = [(r"Real $\rightarrow$ Sim: anchor the simulator to real scans", "", "", ""),
          ("Sim: generate aligned, labelled data", "", "", ""),
          (r"Sim $\rightarrow$ Real: does it help on real data?", "", "", "")]
-CARDS = [("Collect", "CT and robotic sweeps", ""),
-         ("Register", "every frame to the CT", ""),
+CARDS = [("Collect", "CBCT and robotic sweeps", ""),
+         ("Register", "every frame to the CBCT", ""),
          ("Render", "physics, CUT, refined", ""),
          ("Scale", "tilt at real contact points", ""),
          ("Check", "real (grey) vs generated", ""),
@@ -151,7 +151,7 @@ def main() -> None:
             for sp in ins.spines.values():
                 sp.set_edgecolor("white")
                 sp.set_linewidth(0.6)
-        elif i == 1:                                         # CT / US checkerboard at the registered pose
+        elif i == 1:                                         # CBCT / US checkerboard at the registered pose
             ax.imshow(checkerboard(cbct, real)[box], cmap="gray", vmin=0, vmax=1)
         elif i == 2:                                         # physics | CUT | physics-refined
             ax.imshow(split[box], cmap="gray", vmin=0, vmax=1)

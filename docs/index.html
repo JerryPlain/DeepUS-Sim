@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>DeepUS-Sim · interactive demo</title>
-    <meta name="description" content="Place an ultrasound probe on a phantom built from its CT, tilt it, and watch the simulated ultrasound form live in the browser." />
+    <meta name="description" content="Place an ultrasound probe on a phantom built from its CBCT, tilt it, and watch the simulated ultrasound form live in the browser." />
     <link rel="stylesheet" href="demo/demo.css" />
     <script type="importmap">
       {
@@ -25,19 +25,19 @@
       </nav>
       <h1>DeepUS-Sim</h1>
       <p class="lead">
-        A robotic ultrasound simulator built from one CT of a phantom. Put the probe anywhere on the skin and tilt it: the CT is cut
+        A robotic ultrasound simulator built from one CBCT of a phantom. Put the probe anywhere on the skin and tilt it: the CBCT is cut
         along the probe's plane and turned into ultrasound, live.
       </p>
 
       <p class="standin-note">
-        Preview: a synthetic abdomen stands in for the phantom until its CT is exported with
+        Preview: a synthetic abdomen stands in for the phantom until its CBCT is exported with
         <code>scripts/export_web_demo.py</code>.
       </p>
 
       <section class="stage">
         <div class="view" id="view">
           <div class="view__status">
-            <span class="tag" id="coverage">Loading the CT…</span>
+            <span class="tag" id="coverage">Loading the CBCT…</span>
             <span class="tag" id="tilt-status"></span>
           </div>
           <p class="view__hint" id="hint">Click the skin to place the probe · drag the probe to slide it · drag elsewhere to turn the view</p>
@@ -61,7 +61,7 @@
           </figure>
           <div class="images__row">
             <figure class="panel">
-              <figcaption><span>CT on the probe plane</span></figcaption>
+              <figcaption><span>CBCT on the probe plane</span></figcaption>
               <canvas id="ct"></canvas>
             </figure>
             <figure class="panel panel--real" id="real-box">
@@ -113,7 +113,7 @@
         <h2>How the image is made</h2>
         <ol>
           <li>
-            <strong>Cut the CT.</strong> The probe's pose fixes a fan-shaped plane. The CT is sampled on it, on the same pixel grid as
+            <strong>Cut the CBCT.</strong> The probe's pose fixes a fan-shaped plane. The CBCT is sampled on it, on the same pixel grid as
             the real scanner, so simulation and real frames line up pixel for pixel.
           </li>
           <li>
@@ -126,8 +126,8 @@
           </li>
         </ol>
         <p class="fine">
-          The CT covers a small volume, so the fan turns black where it leaves it. Tilted views beyond the shaded range have not been
-          checked against real ultrasound. The demo ships a reduced copy of the data: the CT at 1 mm and 8 bits, only the liver
+          The CBCT covers a small volume, so the fan turns black where it leaves it. Tilted views beyond the shaded range have not been
+          checked against real ultrasound. The demo ships a reduced copy of the data: the CBCT at 1 mm and 8 bits, only the liver
           label and a few real frames.
         </p>
       </section>

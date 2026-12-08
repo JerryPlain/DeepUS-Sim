@@ -72,7 +72,7 @@ def main() -> None:
     support = fan.support_mask()
     box = crop_box(support)
     la, el = args.tilt_deg
-    heads = ["B-mode", "CT intensity", "free liver label", "physics", "CUT",
+    heads = ["B-mode", "CBCT intensity", "free liver label", "physics", "CUT",
              rf"tilted (${la:+.0f}\!^\circ$, ${el:+.0f}\!^\circ$)"]
 
     rows = []
