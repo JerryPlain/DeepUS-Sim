@@ -252,6 +252,8 @@ export class Simulator {
       inner = out;
     }
 
+    // physics.py normalises the display image, whose corners outside the fan are 0: scale from 0 too
+    mn = Math.min(mn, 0);
     const span = mx > mn ? mx - mn : 1;
     const { reflection, backscatter, attenuation, shadow, envelope, bmode } = stage;
     const sp = new Float32Array(n);

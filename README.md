@@ -21,8 +21,8 @@ the US plane, the physics-based and the learned (CUT) US, and the real B-mode.
 &middot; <code>scripts/render_trailer.py</code>;
 the robot-side animation is <a href="docs/assets/scan.gif">scan.gif</a>.</sub>
 
-**[Interactive demo](https://jerryplain.github.io/DeepUS-Sim/)**: place the probe on the phantom, tilt it, and watch
-the ultrasound form from the CBCT in your browser.
+**[Interactive demo](https://jerryplain.github.io/DeepUS-Sim/)**: drag the probe across a synthetic abdomen, tilt it,
+and watch the ultrasound, the CBCT plane and its label form live in your browser.
 
 </div>
 

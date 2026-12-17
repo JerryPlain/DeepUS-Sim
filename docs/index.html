@@ -3,8 +3,17 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>DeepUS-Sim · interactive demo</title>
-    <meta name="description" content="Place an ultrasound probe on a phantom built from its CBCT, tilt it, and watch the simulated ultrasound form live in the browser." />
+    <title>DeepUS-Sim: Robotic Ultrasound Simulation from CBCT</title>
+    <meta name="description" content="Ultrasound simulated from one CBCT. Drag the probe across the body and watch the image, the CBCT plane and its label form live in your browser." />
+    <meta property="og:title" content="DeepUS-Sim: Robotic Ultrasound Simulation from CBCT" />
+    <meta property="og:description" content="Ultrasound simulated from one CBCT. Drag the probe across the body and watch the image, the CBCT plane and its label form live in your browser." />
+    <meta property="og:image" content="https://jerryplain.github.io/assets/img/projects/deepus-sim.jpg" />
+    <meta name="theme-color" content="#0e141c" />
+    <link rel="icon" href="https://jerryplain.github.io/assets/img/sz-mark.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,300..700;1,8..60,300..700&display=swap" />
+    <link rel="stylesheet" href="demo/showcase.css" />
     <link rel="stylesheet" href="demo/demo.css" />
     <script type="importmap">
       {
@@ -16,128 +25,129 @@
     </script>
   </head>
   <body>
-    <main class="page">
-      <nav class="pills">
-        <a class="pill" href="https://github.com/JerryPlain/DeepUS-Sim">GitHub</a>
-        <span class="pill">CBCT → ultrasound</span>
-        <span class="pill">Physics B-mode</span>
-        <span class="pill">Runs in your browser</span>
-      </nav>
-      <h1>DeepUS-Sim</h1>
-      <p class="lead">
-        A robotic ultrasound simulator built from one CBCT of a phantom. Put the probe anywhere on the skin and tilt it: the CBCT is cut
-        along the probe's plane and turned into ultrasound, live.
-      </p>
+    <div class="wrap">
+      <header class="bar">
+        <a class="bar__me" href="https://jerryplain.github.io/"><img src="https://jerryplain.github.io/assets/img/sz-mark.svg" alt="" />Shijie Zhou</a>
+        <nav class="bar__links">
+          <a href="https://github.com/JerryPlain/DeepUS-Sim">Code</a>
+          <a href="assets/trailer.mp4">Video</a>
+        </nav>
+      </header>
 
-      <p class="standin-note">
-        Preview: a synthetic abdomen stands in for the phantom until its CBCT is exported with
-        <code>scripts/export_web_demo.py</code>.
-      </p>
-
-      <section class="stage">
-        <div class="view" id="view">
-          <div class="view__status">
-            <span class="tag" id="coverage">Loading the CBCT…</span>
-            <span class="tag" id="tilt-status"></span>
+      <main>
+        <div class="hero">
+          <div>
+            <h1>DeepUS-Sim</h1>
+            <p class="hero__line">Ultrasound simulated from one CBCT scan. Drag the probe across the body.</p>
           </div>
-          <p class="view__hint" id="hint">Click the skin to place the probe · drag the probe to slide it · drag elsewhere to turn the view</p>
-        </div>
-
-        <div class="images">
-          <figure class="panel panel--main">
-            <figcaption>
-              <span>Simulated ultrasound</span>
-              <label class="toggle"><input type="checkbox" id="outline" /> show the liver</label>
-            </figcaption>
-            <canvas id="us"></canvas>
-            <div class="stages" role="tablist" aria-label="Show a stage of the physics model">
-              <button type="button" class="is-on" data-stage="bmode">B-mode</button>
-              <button type="button" data-stage="reflection">Reflection</button>
-              <button type="button" data-stage="backscatter">Backscatter</button>
-              <button type="button" data-stage="attenuation">Attenuation</button>
-              <button type="button" data-stage="shadow">Shadowing</button>
-              <button type="button" data-stage="envelope">Envelope</button>
+          <dl class="story">
+            <div>
+              <dt>Why</dt>
+              <dd>Labelled ultrasound is scarce: every real frame costs a robot sweep and an expert. A CBCT of the same body holds the anatomy, and <b>labelled once, it labels every view</b> cut from it.</dd>
             </div>
+            <div>
+              <dt>Goal</dt>
+              <dd>Turn one CBCT and a few robot sweeps into <b>many labelled ultrasound images</b> that line up with the real scanner, pixel for pixel.</dd>
+            </div>
+            <div>
+              <dt>Outcome</dt>
+              <dd><b>The geometry holds:</b> every real frame registered, 236 new views labelled for free. The texture does not yet: they leave liver segmentation where it was.</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="scan">
+          <div class="stage" id="stage" data-label="A probe on a see-through body; drag across the body to scan, drag elsewhere to look around">
+            <p class="stage__wait">Loading the CBCT</p>
+            <p class="hint" id="hint"><span class="by-mouse">Drag across the body to scan</span><span class="by-touch">Drag sideways across the body to scan</span></p>
+            <div class="pad" id="pad" aria-label="Tilt the probe" role="slider" tabindex="0">
+              <svg viewBox="-1 -1 2 2" aria-hidden="true"><ellipse id="band" cx="0" cy="0" rx="0.6" ry="0.4" /><path d="M-0.9 0H0.9M0 -0.9V0.9" /></svg>
+              <span id="knob"></span>
+            </div>
+            <div class="acts">
+              <button type="button" class="btn" id="turn">Turn 90&deg;</button>
+            </div>
+          </div>
+          <aside class="views">
+            <figure class="views__us">
+              <canvas id="us" width="440" height="330"></canvas>
+              <figcaption><b>Simulated ultrasound</b><span>physics model, live</span></figcaption>
+              <div class="seg" id="layers" role="group" aria-label="Show one step of the physics">
+                <button type="button" class="is-on" data-layer="bmode">B-mode</button><button type="button" data-layer="reflection">Interfaces</button><button type="button" data-layer="envelope">Echoes</button><button type="button" data-layer="attenuation">Depth loss</button>
+              </div>
+            </figure>
+            <div class="views__two">
+              <figure><canvas id="ct" width="440" height="330"></canvas><figcaption>CBCT, same plane</figcaption></figure>
+              <figure><canvas id="lab" width="440" height="330"></canvas><figcaption>Liver label, free</figcaption></figure>
+            </div>
+          </aside>
+        </div>
+        <div class="under">
+          <p id="read">&nbsp;</p>
+          <p>Live, not a video: the CBCT is cut on the probe&rsquo;s plane and turned into ultrasound in your browser. The body is a synthetic abdomen standing in for the phantom.</p>
+        </div>
+        <details class="knobs">
+          <summary>Tune the physics</summary>
+          <div class="knobs__grid" id="physics"></div>
+        </details>
+
+        <section class="part">
+          <h2>On the real phantom</h2>
+          <p class="part__line">Fifteen robot sweeps, 6,309 frames, each registered to the phantom&rsquo;s CBCT. Then the robot replays them in simulation, and the four images of every pose line up.</p>
+          <figure class="clip">
+            <video data-loop muted playsinline loop preload="metadata" poster="https://jerryplain.github.io/assets/img/projects/deepus-sim.jpg" src="https://jerryplain.github.io/assets/video/projects/deepus-sim-hd.mp4"></video>
           </figure>
-          <div class="images__row">
-            <figure class="panel">
-              <figcaption><span>CBCT on the probe plane</span></figcaption>
-              <canvas id="ct"></canvas>
-            </figure>
-            <figure class="panel panel--real" id="real-box">
-              <figcaption><span class="only-frames">Real ultrasound</span><span class="no-frames">Liver label</span></figcaption>
-              <img id="real" alt="The real ultrasound frame recorded at this pose" hidden />
-              <canvas id="labels" class="no-frames"></canvas>
-              <p class="panel__note only-frames" id="real-note">Pick a recorded frame to compare</p>
-            </figure>
+          <div class="duels">
+            <div class="duel">
+              <h3>Probe face to skin, at the measured placement and after registration <span>(lower is better)</span></h3>
+              <p class="ours"><b>1<small>mm</small></b><em>registered</em><i style="--v: 1"></i></p>
+              <p class="other"><b>101<small>mm</small></b><em>measured</em><i style="--v: 96"></i></p>
+            </div>
+            <div class="duel">
+              <h3>Generated views with a bright band in the far field <span>(lower is better)</span></h3>
+              <p class="ours"><b>0<small>%</small></b><em>physics model</em><i style="--v: 0.6"></i></p>
+              <p class="other"><b>94<small>%</small></b><em>learned (CUT)</em><i style="--v: 94"></i></p>
+            </div>
+            <div class="duel">
+              <h3>Liver segmentation on real frames, Dice <span>(higher is better)</span></h3>
+              <p class="ours"><b>0.458</b><em>with 236 generated</em><i style="--v: 45.8"></i></p>
+              <p class="other"><b>0.460</b><em>real frames only</em><i style="--v: 46"></i></p>
+            </div>
           </div>
-        </div>
-      </section>
+          <p class="fine">
+            One abdominal phantom, one CBCT at 0.81 mm. New views come from tilting the probe at real contact points: 236 of them, 26.5&deg; from the
+            nearest real beam on average. Segmentation: a frozen SAM2 encoder with a small trained head, 80 real training frames, 290 held-out test
+            frames, 3 seeds. <a href="https://github.com/JerryPlain/DeepUS-Sim#4--sim--real-is-the-generated-data-useful-on-real-data">What is still missing</a>
+          </p>
+        </section>
 
-      <section class="controls">
-        <div class="card">
-          <div class="card__head">
-            <h2>Probe</h2>
-            <button type="button" class="link" id="reset-tilt">Reset</button>
+        <section class="part">
+          <h2>More projects</h2>
+          <div class="more">
+          <a href="https://jerryplain.github.io/DeepUS-Nav/">
+            <span class="more__pic"><img src="https://jerryplain.github.io/assets/img/projects/deepus-nav.jpg" alt="" loading="lazy" width="960" height="600" /></span>
+            <b>DeepUS-Nav</b>
+            <span>Autonomous ultrasound navigation</span>
+          </a>
+          <a href="https://jerryplain.github.io/AiNexGym/">
+            <span class="more__pic"><img src="https://jerryplain.github.io/assets/img/projects/ainexgym.jpg" alt="" loading="lazy" width="960" height="600" /></span>
+            <b>AiNexGym</b>
+            <span>Reinforcement learning for a humanoid</span>
+          </a>
+          <a href="https://jerryplain.github.io/SoftTwinBench/">
+            <span class="more__pic"><img src="https://jerryplain.github.io/assets/img/projects/softtwinbench.jpg" alt="" loading="lazy" width="960" height="600" /></span>
+            <b>SoftTwinBench</b>
+            <span>Control with models learned from images</span>
+          </a>
           </div>
-          <label class="slider"><span class="slider__label">Spin</span><input type="range" id="spin" min="-90" max="90" step="1" value="0" /><output id="spin-v">0°</output></label>
-          <label class="slider slider--band"
-            ><span class="slider__label">Tilt across <small id="across-lim"></small></span><input type="range" id="across" min="-40" max="40" step="1" value="0" /><output
-              id="across-v"
-              >0°</output
-            ></label
-          >
-          <label class="slider slider--band"
-            ><span class="slider__label">Tilt along <small id="along-lim"></small></span><input type="range" id="along" min="-30" max="30" step="1" value="0" /><output
-              id="along-v"
-              >0°</output
-            ></label
-          >
-          <p class="card__note">The shaded band is the tilt range used to generate new views from the real poses.</p>
-          <div class="only-frames">
-            <h3>Recorded frames</h3>
-            <p class="card__note">Jump onto a pose the robot really scanned, and compare with the real image.</p>
-            <div class="chips" id="frames"></div>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card__head">
-            <h2>Physics</h2>
-            <button type="button" class="link" id="reset-physics">Reset</button>
-          </div>
-          <div id="physics"></div>
-        </div>
-      </section>
-
-      <section class="how">
-        <h2>How the image is made</h2>
-        <ol>
-          <li>
-            <strong>Cut the CBCT.</strong> The probe's pose fixes a fan-shaped plane. The CBCT is sampled on it, on the same pixel grid as
-            the real scanner, so simulation and real frames line up pixel for pixel.
-          </li>
-          <li>
-            <strong>Walk down every scan line.</strong> Interfaces reflect, tissue scatters, sound fades with depth, and bone or gas
-            casts a shadow below it. Speckle and log compression give the familiar look. Switch the stages above to see each step.
-          </li>
-          <li>
-            <strong>Compare with reality.</strong> At the recorded poses the real frame sits next to the simulation: the anatomy lines
-            up, the texture is where simulation still falls short.
-          </li>
-        </ol>
-        <p class="fine">
-          The CBCT covers a small volume, so the fan turns black where it leaves it. Tilted views beyond the shaded range have not been
-          checked against real ultrasound. The demo ships a reduced copy of the data: the CBCT at 1 mm and 8 bits, only the liver
-          label and a few real frames.
-        </p>
-      </section>
+        </section>
+      </main>
 
       <footer class="foot">
-        <a href="https://github.com/JerryPlain/DeepUS-Sim">Code on GitHub</a>
-        <span>·</span>
-        <a href="assets/trailer.mp4">Trailer</a>
+        <span>Shijie Zhou, 2026</span>
+        <a href="https://jerryplain.github.io/projects/">All projects</a>
       </footer>
-    </main>
+    </div>
     <script type="module" src="demo/app.js"></script>
   </body>
 </html>

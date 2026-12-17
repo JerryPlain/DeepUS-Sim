@@ -6,6 +6,7 @@ Writes ``docs/demo/data/``::
     ct.bin.gz       uint8 CBCT on isotropic voxels (default 1 mm), cropped to the phantom
     labels.bin.gz   uint8 label map holding only the kept organs (default: the liver)
     surface.bin     phantom surface: float32 xyz (CBCT mm) + uint32 triangle indices
+    organs.bin.gz   the organs as meshes for the 3-D view: int16 positions, int8 normals, indices
     frames/*.jpg    a few real B-mode frames per sweep at half resolution
 
 Only a reduced copy is exported, never the full dataset: coarser voxels, 8-bit intensity,
@@ -51,6 +52,38 @@ def write_volume(path: Path, data: np.ndarray) -> int:
 def write_surface(path: Path, verts: np.ndarray, faces: np.ndarray) -> None:
     head = struct.pack("<II", len(verts), len(faces))
     path.write_bytes(head + verts.astype("<f4").tobytes() + faces.astype("<u4").tobytes())
+
+
+def write_organs(path: Path, organs: dict[str, np.ndarray], affine: np.ndarray) -> list[dict]:
+    """One mesh per organ mask, packed for ``unpackMesh`` in ``docs/demo/stage.js``."""
+    chunks, out, at = [], [], 0
+
+    def put(a: np.ndarray) -> int:
+        nonlocal at
+        b = a.tobytes()
+        start = at
+        chunks.append(b + bytes(-len(b) % 4))
+        at += len(chunks[-1])
+        return start
+
+    for name, mask in organs.items():
+        if not mask.any():
+            continue
+        v, f = mask_surface(mask, affine, step=2)
+        n = np.zeros_like(v)
+        tri = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+        for k in range(3):
+            np.add.at(n, f[:, k], tri)
+        n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
+        o = (v.min(0) + v.max(0)) / 2
+        sc = float(np.abs(v - o).max())
+        wide = 2 if len(v) < 65536 else 4
+        out.append({"name": name, "n": len(v), "f": len(f), "o": o.round(4).tolist(), "s": round(sc, 5), "w": wide,
+                    "p": put(np.round((v - o) / sc * 32767).astype("<i2")),
+                    "k": put(np.round(n * 127).astype("i1")),
+                    "i": put(f.astype("<u2" if wide == 2 else "<u4"))})
+    path.write_bytes(gzip.compress(b"".join(chunks), compresslevel=9, mtime=0))
+    return out
 
 
 def flat(T: np.ndarray, nd: int = 3) -> list[float]:
@@ -193,16 +226,23 @@ def standin(voxel_mm: float):
     stomach = ell((36, -4, 34), (30, 22, 30)) & inner
     ct[stomach] = 0.46 + 0.02 * fine[stomach]
     ct[stomach & (Y < -10)] = 0.02                           # gas pocket: total reflection
+    kidneys = np.zeros_like(body)
     for c in [(-50, 42, -15), (52, 45, -10)]:
         k = ell(c, (16, 13, 30)) & inner
+        kidneys |= k
         ct[k] = 0.50
         ct[ell(c, (8, 6, 18)) & k] = 0.72
-    ct[tube((14, 30, -90), (14, 30, 90), 10) & body] = 0.40  # aorta
-    ct[tube((-15, 32, -90), (-15, 32, 90), 11) & body] = 0.40
-    ct[tube((0, 52, -90), (0, 52, 90), 15) & body] = 0.95    # vertebral bodies
+    aorta = tube((14, 30, -90), (14, 30, 90), 10) & body
+    cava = tube((-15, 32, -90), (-15, 32, 90), 11) & body
+    spine = tube((0, 52, -90), (0, 52, 90), 15) & body
+    ct[aorta] = 0.40
+    ct[cava] = 0.40
+    ct[spine] = 0.95                                         # vertebral bodies
     ct[tube((0, 70, -90), (0, 70, 90), 6) & body] = 0.30
+    ribs = np.zeros_like(body)
     for zc in (52.0, 74.0):                                  # two ribs along the right side
         rib = body & (np.abs(Z - zc) < 4) & (depth > 13) & (depth < 19) & (X < -30) & (Y < 40)
+        ribs |= rib
         ct[rib] = 0.92
 
     ct = ndimage.gaussian_filter(ct, 0.6)
@@ -223,7 +263,9 @@ def standin(voxel_mm: float):
             path.append(flat(frame(np.array([0, 1.0, 0]), np.array([1.0, 0, 0]), np.array([x0, y0, z0]))))
         sweeps.append({"name": f"sweep {k + 1}", "path": path, "frames": []})
     verts, faces = mask_surface(body, affine)
-    return u8, labels, affine, {"2": "liver"}, sweeps, (verts, faces)
+    organs = {"liver": liver, "gallbladder": gall, "stomach": stomach, "kidneys": kidneys, "aorta": aorta,
+              "vena cava": cava, "spine": spine, "ribs": ribs}
+    return u8, labels, affine, {"2": "liver"}, sweeps, (verts, faces), organs
 
 
 # ----------------------------------------------------------------------------- real data
@@ -291,7 +333,8 @@ def real(args):
             frames.append({"pose": flat(reg["refined_poses"][k]), "image": f"frames/{name}"})
         sweeps.append({"name": path.stem, "path": path_poses, "frames": frames})
         print(f"{path.stem}: {len(path_poses)} path poses, {len(frames)} frames")
-    return u8, labels, affine, label_names, sweeps, (verts, faces)
+    organs = {names[i]: labels == i for i in keep}
+    return u8, labels, affine, label_names, sweeps, (verts, faces), organs
 
 
 # ----------------------------------------------------------------------------- main
@@ -310,9 +353,9 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
 
     if args.standin:
-        u8, labels, affine, label_names, sweeps, (verts, faces) = standin(args.voxel_mm)
+        u8, labels, affine, label_names, sweeps, (verts, faces), organs = standin(args.voxel_mm)
     else:
-        u8, labels, affine, label_names, sweeps, (verts, faces) = real(args)
+        u8, labels, affine, label_names, sweeps, (verts, faces), organs = real(args)
 
     poses = [np.asarray(p, float).reshape(4, 4) for s in sweeps for p in s["path"]]
     down = np.mean([p[:3, 2] for p in poses], axis=0)
@@ -321,11 +364,13 @@ def main() -> None:
     n_ct = write_volume(args.out / "ct.bin.gz", u8)
     n_lab = write_volume(args.out / "labels.bin.gz", labels)
     write_surface(args.out / "surface.bin", verts, faces)
+    organ_meshes = write_organs(args.out / "organs.bin.gz", organs, affine)
     meta = {
         "standin": bool(args.standin),
         "volume": {"shape": list(u8.shape), "affine": flat(affine, 4), "ct": "ct.bin.gz",
                    "labels": "labels.bin.gz", "label_names": label_names},
         "surface": "surface.bin",
+        "organs": {"file": "organs.bin.gz", "meshes": organ_meshes},
         "fan": json.loads(FAN.read_text()),
         "tilt_deg": {"across": TILT_ACROSS_DEG, "along": TILT_ALONG_DEG},
         "down": flat(down / np.linalg.norm(down), 4),

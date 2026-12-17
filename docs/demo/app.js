@@ -1,465 +1,411 @@
-// The demo page: a 3D phantom with a probe you can place and tilt, and the
-// ultrasound simulated live from the CBCT plane it cuts (sim.js).
+// DeepUS-Sim: a probe on a see-through body. Wherever it sits, the CBCT is cut
+// along its fan and turned into ultrasound (sim.js), with the label of the same
+// plane beside it. Until the visitor takes over, the probe sweeps by itself.
 import * as THREE from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { DEFAULT_PARAMS, Simulator, loadData } from "./sim.js";
+import { DEFAULT_PARAMS, loadData } from "./sim.js";
+import { bytes, createStage, fail, glass, reduced, unpackMesh } from "./stage.js";
 
-const $ = (s) => document.querySelector(s);
+const $ = (id) => document.getElementById(id);
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const deg = Math.PI / 180;
-
-const { meta, volume, surface } = await loadData("demo/data");
-const sim = new Simulator(volume, meta.fan);
-const liverId = Number(Object.keys(meta.volume.label_names).find((k) => meta.volume.label_names[k] === "liver") || 0);
-const frames = meta.sweeps.flatMap((s, si) => s.frames.map((f) => ({ ...f, sweep: si })));
-document.body.classList.toggle("has-frames", frames.length > 0);
-document.body.classList.toggle("standin", !!meta.standin);
-
-const state = {
-  pos: null, // probe face centre (CBCT mm)
-  base: null, // Matrix4 rotation the tilts are applied to
-  spin: 0,
-  across: 0,
-  along: 0,
-  params: { ...DEFAULT_PARAMS },
-  stage: "bmode",
-  outline: false,
-  frame: null, // the recorded frame the probe sits on, if any
+const ORGANS = {
+  liver: 0x9c5b52,
+  gallbladder: 0x76875e,
+  stomach: 0xc29a90,
+  kidneys: 0x8a5450,
+  aorta: 0xa9554f,
+  "vena cava": 0x56688e,
+  spine: 0xe4ddce,
+  ribs: 0xe4ddce,
 };
-
-// ------------------------------------------------------------------ images
-function canvas(id) {
-  const c = $(id);
-  c.width = sim.W;
-  c.height = sim.H;
-  const ctx = c.getContext("2d");
-  return { c, ctx, img: ctx.createImageData(sim.W, sim.H) };
+try {
+  const { meta, volume, surface } = await loadData("demo/data");
+  const organs = await bytes(`demo/data/${meta.organs.file}`);
+  run(meta, volume, surface, organs);
+} catch (err) {
+  fail($("stage"), err);
 }
-const usView = canvas("#us");
-const ctView = canvas("#ct");
-const labView = canvas("#labels");
 
-const ACCENT = [102, 204, 238];
-function drawImages() {
-  const p = state.params;
-  sim.physics(p);
-  const lab = sim.label;
-  const st = sim.stage;
-  let src = st.bmode;
-  let tone;
-  if (state.stage === "bmode") {
-    tone = (v, q) => {
-      const g = v * 255;
-      if (state.outline && liverId && lab[q] === liverId) return [g * 0.72 + ACCENT[0] * 0.28, g * 0.72 + ACCENT[1] * 0.28, g * 0.72 + ACCENT[2] * 0.28];
-      return [g, g, g];
-    };
-  } else {
-    src = st[state.stage];
-    let mx = 1e-9;
-    for (let q = 0; q < src.length; q++) if (src[q] > mx) mx = src[q];
-    const f = {
-      reflection: (v) => Math.sqrt(v / mx),
-      backscatter: (v) => v / mx,
-      attenuation: (v) => v / mx,
-      shadow: (v) => v,
-      envelope: (v) => Math.max(0, (20 * Math.log10(v / mx + 1e-6) + 50) / 50),
-    }[state.stage];
-    tone = (v) => {
-      const g = Math.min(1, f(v)) * 255;
-      return [g, g, g];
-    };
+function run(meta, volume, surface, organBytes) {
+  const box = $("stage");
+  const liver = Number(Object.keys(meta.volume.label_names).find((k) => meta.volume.label_names[k] === "liver") || 0);
+  const worker = new Worker(new URL("./simworker.js", import.meta.url), { type: "module" });
+  const ct = volume.ct.slice().buffer;
+  const labels = volume.labels.slice().buffer;
+  worker.postMessage({ init: { volume: meta.volume, fan: meta.fan, ct, labels, liver } }, [ct, labels]);
+
+  // ---------------------------------------------------------------- the CBCT's frame in the scene
+  // CBCT millimetres -> metres, lying on its back on the floor
+  const down = new THREE.Vector3(...meta.down).normalize();
+  const up = down.clone().negate();
+  const lateral = new THREE.Vector3(...meta.lateral);
+  lateral.sub(down.clone().multiplyScalar(lateral.dot(down))).normalize();
+  const along = new THREE.Vector3().crossVectors(up, lateral).normalize();
+  const v = surface.verts;
+  const lo = new THREE.Vector3(Infinity, Infinity, Infinity);
+  const hi = lo.clone().negate();
+  const p = new THREE.Vector3();
+  for (let i = 0; i < v.length; i += 3) {
+    p.set(v[i], v[i + 1], v[i + 2]);
+    const q = new THREE.Vector3(p.dot(lateral), p.dot(along), p.dot(up));
+    lo.min(q);
+    hi.max(q);
   }
-  sim.draw(usView.img, src, tone);
-  usView.ctx.putImageData(usView.img, 0, 0);
+  const mid = lo.clone().add(hi).multiplyScalar(0.5);
+  const size = hi.clone().sub(lo).multiplyScalar(0.001); // metres
+  const cbct = new THREE.Group();
+  cbct.matrixAutoUpdate = false;
+  const R = new THREE.Matrix4().makeBasis(lateral, along, up).transpose();
+  // rotate into the scene's axes, centre, and scale to metres
+  cbct.matrix.copy(new THREE.Matrix4().makeScale(0.001, 0.001, 0.001).multiply(new THREE.Matrix4().makeTranslation(-mid.x, -mid.y, -lo.z)).multiply(R));
 
-  const [lo, hi] = sim.ctStretch();
-  const ctTone = (v, q) => {
-    if (!sim.inside[q]) return [6, 9, 14];
-    const g = Math.min(1, Math.max(0, (v - lo) / (hi - lo))) * 255;
-    return [g, g, g];
+  const h = size.z;
+  const stage = createStage(box, {
+    position: [0.28, -0.48, 0.47],
+    target: [0.0, 0.0, h * 0.95],
+    fov: 30,
+    shadow: 0.45,
+    distance: [0.25, 1.6],
+    light: [0.35, -0.5, 1.1],
+    aspect: 1.45,
+  });
+  const { scene, camera, controls } = stage;
+  stage.floor({ square: 0.1, radius: 1.3 });
+  scene.add(cbct);
+
+  // ---------------------------------------------------------------- the body, its organs, the sweeps
+  const bodyGeo = new THREE.BufferGeometry();
+  bodyGeo.setAttribute("position", new THREE.BufferAttribute(surface.verts, 3));
+  bodyGeo.setIndex(new THREE.BufferAttribute(surface.faces, 1));
+  bodyGeo.computeVertexNormals();
+  // the volume is cropped head- and foot-wards: the body dissolves there
+  const zs = [Infinity, -Infinity];
+  for (let i = 2; i < v.length; i += 3) (zs[0] = Math.min(zs[0], v[i])), (zs[1] = Math.max(zs[1], v[i]));
+  const axis = ["x", "y", "z"][[Math.abs(along.x), Math.abs(along.y), Math.abs(along.z)].indexOf(Math.max(Math.abs(along.x), Math.abs(along.y), Math.abs(along.z)))];
+  const ends = axis === "z" ? { axis, lo: zs[0], hi: zs[1], over: 22 } : null;
+  const body = new THREE.Mesh(bodyGeo, glass({ color: 0xe3edf8, clear: 0.035, edge: 0.5, power: 2.4, ends }));
+  body.renderOrder = 3;
+  cbct.add(body);
+  // an invisible twin that the shadow and the pointer find
+  const shell = new THREE.Mesh(bodyGeo, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
+  cbct.add(shell);
+
+  for (const m of meta.organs.meshes) {
+    const mesh = new THREE.Mesh(unpackMesh(organBytes, m), new THREE.MeshStandardMaterial({ color: ORGANS[m.name] ?? 0xcfa497, roughness: 0.55, metalness: 0 }));
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    cbct.add(mesh);
+  }
+
+  const paths = meta.sweeps.map((s) => s.path.map((T) => new THREE.Vector3(T[3], T[7], T[11])));
+  for (const pts of paths) {
+    const tube = new THREE.Mesh(
+      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 3, 0.9, 8),
+      new THREE.MeshBasicMaterial({ color: 0xa2ccf4, transparent: true, opacity: 0.45, depthWrite: false }),
+    );
+    tube.renderOrder = 4;
+    cbct.add(tube);
+  }
+
+  // ---------------------------------------------------------------- the probe, in its own frame:
+  // +x along the array, +y across it, +z into the body; the face centre at the origin
+  const fan = meta.fan;
+  const s = fan.spacing_mm;
+  const r0 = fan.r0_px * s;
+  const r1 = fan.r1_px * s;
+  const half = (fan.fov_deg * deg) / 2;
+  const probe = new THREE.Group();
+  probe.matrixAutoUpdate = false;
+  cbct.add(probe);
+  const white = new THREE.MeshStandardMaterial({ color: 0xeef1f4, roughness: 0.46 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x2c323b, roughness: 0.62 });
+  const face = r0 * (1 - Math.cos(half)); // how far the face's ends rise above its centre
+  const w = r0 * Math.sin(half);
+  const headShape = new THREE.Shape();
+  headShape.absarc(0, r0, r0, -Math.PI / 2 - half, -Math.PI / 2 + half, false);
+  headShape.bezierCurveTo(w + 3, face + 10, w + 2, 22, w - 3, 30);
+  headShape.bezierCurveTo(w - 9, 40, 20, 46, 17, 60);
+  headShape.lineTo(-17, 60);
+  headShape.bezierCurveTo(-20, 46, -w + 9, 40, -w + 3, 30);
+  headShape.bezierCurveTo(-w - 2, 22, -w - 3, face + 10, -w, face);
+  const extrude = (shape, depth, bevel) =>
+    new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 5, curveSegments: 40 })
+      .translate(0, 0, -depth / 2)
+      .rotateX(-Math.PI / 2);
+  const head = new THREE.Mesh(extrude(headShape, 16, 4), white);
+  head.geometry.translate(0, 0, -4); // the bevel would put the face below the skin
+  const lensShape = new THREE.Shape();
+  lensShape.absarc(0, r0, r0 + 0.5, -Math.PI / 2 - half * 0.97, -Math.PI / 2 + half * 0.97, false);
+  lensShape.absarc(0, r0, r0 - 4, -Math.PI / 2 + half * 0.97, -Math.PI / 2 - half * 0.97, true);
+  const lens = new THREE.Mesh(extrude(lensShape, 19, 1.2), dark);
+  lens.geometry.translate(0, 0, -1.7);
+  const handle = new THREE.Mesh(new THREE.CapsuleGeometry(14.5, 60, 10, 40).rotateX(Math.PI / 2), white);
+  handle.position.z = -101;
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(15.2, 15.2, 6, 40).rotateX(Math.PI / 2), dark);
+  band.position.z = -78;
+  for (const m of [head, lens, handle, band]) {
+    m.castShadow = true;
+    probe.add(m);
+  }
+
+  // the fan: the image, glowing inside the body, over a dark sector
+  const sector = new THREE.Mesh(
+    new THREE.RingGeometry(r0, r1, 64, 1, -Math.PI / 2 - half, 2 * half).rotateX(-Math.PI / 2).translate(0, 0, -r0),
+    new THREE.MeshBasicMaterial({ color: 0x04070b, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false, depthTest: false }),
+  );
+  sector.renderOrder = 5; // the fan cuts through the organs: drawn over them
+  const usCanvas = $("us");
+  const texture = new THREE.CanvasTexture(usCanvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const image = new THREE.Mesh(
+    new THREE.PlaneGeometry(fan.cols * s, fan.rows * s),
+    new THREE.MeshBasicMaterial({ map: texture, transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false, depthTest: false, toneMapped: false }),
+  );
+  image.rotation.x = -Math.PI / 2; // +Y of the image -> -z of the probe (row 0 at the probe)
+  image.position.set((fan.cols / 2 - fan.apex_x_px) * s, 0, (fan.rows / 2 - fan.apex_y_px) * s - r0);
+  image.renderOrder = 6;
+  probe.add(sector, image);
+
+  // ---------------------------------------------------------------- the pose
+  const state = {
+    pos: paths[0][0].clone(), // face centre, CBCT mm
+    to: paths[0][0].clone(),
+    base: new THREE.Matrix4(),
+    spin: 0,
+    spinTo: 0,
+    across: 0,
+    along: 0,
+    aim: { across: 0, along: 0 }, // where the tilt is heading
+    layer: "bmode",
+    params: { ...DEFAULT_PARAMS },
   };
-  sim.draw(ctView.img, sim.ctPolar, ctTone);
-  ctView.ctx.putImageData(ctView.img, 0, 0);
-
-  if (!frames.length) {
-    sim.draw(labView.img, sim.ctPolar, (v, q) => {
-      const g = sim.inside[q] ? Math.min(1, Math.max(0, (v - lo) / (hi - lo))) * 150 : 6;
-      return lab[q] === liverId && liverId ? [g * 0.35 + ACCENT[0] * 0.65, g * 0.35 + ACCENT[1] * 0.65, g * 0.35 + ACCENT[2] * 0.65] : [g, g, g];
-    });
-    labView.ctx.putImageData(labView.img, 0, 0);
-  }
-  fanTexture.needsUpdate = true;
-}
-
-// ------------------------------------------------------------------ 3D scene
-const view = $("#view");
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-view.prepend(renderer.domElement);
-const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(30, 1, 1, 6000);
-
-const down = new THREE.Vector3(...meta.down).normalize();
-const up = down.clone().negate();
-const lateral = new THREE.Vector3(...meta.lateral);
-lateral.sub(down.clone().multiplyScalar(lateral.dot(down))).normalize();
-const along = new THREE.Vector3().crossVectors(up, lateral).normalize();
-camera.up.copy(up);
-
-const bodyGeo = new THREE.BufferGeometry();
-bodyGeo.setAttribute("position", new THREE.BufferAttribute(surface.verts, 3));
-bodyGeo.setIndex(new THREE.BufferAttribute(surface.faces, 1));
-bodyGeo.computeVertexNormals();
-bodyGeo.computeBoundingSphere();
-const center = bodyGeo.boundingSphere.center.clone();
-const R = bodyGeo.boundingSphere.radius;
-const body = new THREE.Mesh(
-  bodyGeo,
-  new THREE.MeshStandardMaterial({ color: 0xe0b49c, roughness: 0.78, metalness: 0, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false }),
-);
-body.renderOrder = 1;
-scene.add(body);
-
-// the floor: the trailer's blue checkerboard, under the phantom's back
-let deepest = -Infinity;
-for (let i = 0; i < surface.verts.length; i += 3) {
-  const d = (surface.verts[i] - center.x) * down.x + (surface.verts[i + 1] - center.y) * down.y + (surface.verts[i + 2] - center.z) * down.z;
-  if (d > deepest) deepest = d;
-}
-const checker = document.createElement("canvas");
-checker.width = checker.height = 64;
-const cx = checker.getContext("2d");
-cx.fillStyle = "#1d3350";
-cx.fillRect(0, 0, 64, 64);
-cx.fillStyle = "#284566";
-cx.fillRect(0, 0, 32, 32);
-cx.fillRect(32, 32, 32, 32);
-const floorTex = new THREE.CanvasTexture(checker);
-floorTex.colorSpace = THREE.SRGBColorSpace;
-floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping;
-floorTex.repeat.set(14, 14);
-floorTex.magFilter = THREE.NearestFilter;
-floorTex.anisotropy = 8;
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(R * 14, R * 14), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.95 }));
-floor.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), up);
-floor.position.copy(center).addScaledVector(down, deepest + 2);
-scene.add(floor);
-
-scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x0b0f17, 1.1));
-const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-sun.position.copy(center).addScaledVector(up, R * 3).addScaledVector(lateral, -R * 1.5).addScaledVector(along, -R);
-scene.add(sun);
-
-// the probe, drawn in its own frame: +x lateral, +y elevation, +z into the body
-const probe = new THREE.Group();
-probe.matrixAutoUpdate = false;
-const white = new THREE.MeshStandardMaterial({ color: 0xf1f3f6, roughness: 0.38 });
-const dark = new THREE.MeshStandardMaterial({ color: 0x2a2f38, roughness: 0.6 });
-const head = new THREE.Mesh(new THREE.BoxGeometry(64, 20, 22), dark);
-head.position.z = -11;
-const neck = new THREE.Mesh(new THREE.BoxGeometry(46, 22, 44), white);
-neck.position.z = -44;
-const grip = new THREE.Mesh(new THREE.CylinderGeometry(13, 15, 70, 32), white);
-grip.rotation.x = Math.PI / 2;
-grip.position.z = -99;
-probe.add(head, neck, grip);
-
-const f = meta.fan;
-const s = f.spacing_mm;
-const r0 = f.r0_px * s;
-const fanTexture = new THREE.CanvasTexture(usView.c);
-fanTexture.colorSpace = THREE.SRGBColorSpace;
-const fanPlane = new THREE.Mesh(
-  new THREE.PlaneGeometry(f.cols * s, f.rows * s),
-  new THREE.MeshBasicMaterial({ map: fanTexture, transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }),
-);
-fanPlane.rotation.x = -Math.PI / 2; // plane +Y -> probe -z (row 0 at the probe), +X -> probe +x
-fanPlane.position.set((f.cols / 2 - f.apex_x_px) * s, 0, (f.rows / 2 - f.apex_y_px) * s - r0);
-fanPlane.renderOrder = 2;
-probe.add(fanPlane);
-scene.add(probe);
-
-// recorded sweeps: their paths on the skin, and the frames with a real image
-const pathMat = new THREE.LineBasicMaterial({ color: 0x66ccee, transparent: true, opacity: 0.55 });
-for (const sw of meta.sweeps) {
-  const pts = sw.path.map((T) => new THREE.Vector3(T[3], T[7], T[11]));
-  scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), pathMat));
-}
-const markers = [];
-const markerGeo = new THREE.SphereGeometry(2.6, 16, 12);
-const markerMat = new THREE.MeshBasicMaterial({ color: 0xffc45c });
-frames.forEach((fr, i) => {
-  const m = new THREE.Mesh(markerGeo, markerMat);
-  m.position.set(fr.pose[3], fr.pose[7], fr.pose[11]);
-  m.userData.frame = i;
-  markers.push(m);
-  scene.add(m);
-});
-
-camera.position.copy(center).addScaledVector(up, R * 2.3).addScaledVector(along, -R * 3.1).addScaledVector(lateral, -R * 2.1);
-const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.copy(center).addScaledVector(up, R * 0.3);
-controls.enableDamping = true;
-controls.minDistance = R * 0.8;
-controls.maxDistance = R * 6;
-controls.update();
-
-function resize() {
-  const w = view.clientWidth;
-  const h = view.clientHeight;
-  renderer.setSize(w, h, false);
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
-}
-new ResizeObserver(resize).observe(view);
-resize();
-
-// ------------------------------------------------------------------ the pose
-function rotationOf(T) {
-  return new THREE.Matrix4().set(T[0], T[1], T[2], 0, T[4], T[5], T[6], 0, T[8], T[9], T[10], 0, 0, 0, 0, 1);
-}
-// the real probe pressed straight down and never followed the skin normal, so a new
-// position takes the orientation of the nearest recorded pose (trajectory.py)
-function baseAt(p) {
-  let best = null;
-  let bd = Infinity;
-  for (const sw of meta.sweeps) {
-    for (const T of sw.path) {
-      const d = (T[3] - p.x) ** 2 + (T[7] - p.y) ** 2 + (T[11] - p.z) ** 2;
-      if (d < bd) {
-        bd = d;
-        best = T;
-      }
+  const rotationOf = (T) => new THREE.Matrix4().set(T[0], T[1], T[2], 0, T[4], T[5], T[6], 0, T[8], T[9], T[10], 0, 0, 0, 0, 1);
+  // the real probe pressed straight down and never followed the skin, so a new
+  // position takes the orientation of the nearest recorded pose (trajectory.py)
+  const poses = meta.sweeps.flatMap((sw) => sw.path);
+  function baseAt(at) {
+    let best = poses[0];
+    let bd = Infinity;
+    for (const T of poses) {
+      const d = (T[3] - at.x) ** 2 + (T[7] - at.y) ** 2 + (T[11] - at.z) ** 2;
+      if (d < bd) (bd = d), (best = T);
     }
+    return rotationOf(best);
   }
-  if (best) return rotationOf(best);
-  const y = new THREE.Vector3().crossVectors(down, lateral);
-  return new THREE.Matrix4().makeBasis(lateral, y, down);
-}
-
-function poseMatrix() {
-  const m = new THREE.Matrix4().makeTranslation(state.pos.x, state.pos.y, state.pos.z);
-  m.multiply(state.base);
-  m.multiply(new THREE.Matrix4().makeRotationZ(state.spin * deg));
-  m.multiply(new THREE.Matrix4().makeRotationX(state.across * deg));
-  m.multiply(new THREE.Matrix4().makeRotationY(state.along * deg));
-  return m;
-}
-
-let dirty = true;
-function update() {
-  dirty = true;
-}
-
-function setProbe(p, { keepFrame = false } = {}) {
-  state.pos = p.clone();
-  state.base = baseAt(p);
-  if (!keepFrame) state.frame = null;
-  update();
-}
-
-function goToFrame(i) {
-  const fr = frames[i];
-  const T = fr.pose;
-  state.pos = new THREE.Vector3(T[3], T[7], T[11]);
-  state.base = rotationOf(T);
-  state.spin = state.across = state.along = 0;
-  state.frame = i;
-  syncSliders();
-  update();
-}
-
-// ------------------------------------------------------------------ picking
-const ray = new THREE.Raycaster();
-const ndc = new THREE.Vector2();
-function hit(e, objects) {
-  const r = renderer.domElement.getBoundingClientRect();
-  ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-  ray.setFromCamera(ndc, camera);
-  return ray.intersectObjects(objects, false)[0];
-}
-let press = null;
-let dragging = false;
-renderer.domElement.addEventListener("pointerdown", (e) => {
-  press = { x: e.clientX, y: e.clientY };
-  if (hit(e, probe.children.slice(0, 3))) {
-    dragging = true;
-    controls.enabled = false;
-    renderer.domElement.setPointerCapture(e.pointerId);
-    view.classList.add("is-dragging");
-  }
-});
-renderer.domElement.addEventListener("pointermove", (e) => {
-  if (!dragging) {
-    view.classList.toggle("over-probe", !!hit(e, probe.children.slice(0, 3)));
-    return;
-  }
-  const h = hit(e, [body]);
-  if (h) setProbe(h.point);
-});
-renderer.domElement.addEventListener("pointerup", (e) => {
-  if (dragging) {
-    dragging = false;
-    controls.enabled = true;
-    view.classList.remove("is-dragging");
-    return;
-  }
-  if (!press || Math.hypot(e.clientX - press.x, e.clientY - press.y) > 5) return;
-  const m = hit(e, markers);
-  if (m) return goToFrame(m.object.userData.frame);
-  const h = hit(e, [body]);
-  if (h) {
-    setProbe(h.point);
-    $("#hint").classList.add("is-done");
-  }
-});
-
-// ------------------------------------------------------------------ controls
-const sliders = {
-  spin: { el: $("#spin"), out: $("#spin-v") },
-  across: { el: $("#across"), out: $("#across-v") },
-  along: { el: $("#along"), out: $("#along-v") },
-};
-function paintBand(el, limit) {
-  const lo = Number(el.min);
-  const hi = Number(el.max);
-  const a = ((-limit - lo) / (hi - lo)) * 100;
-  const b = ((limit - lo) / (hi - lo)) * 100;
-  el.style.setProperty("--band", `linear-gradient(90deg, transparent ${a}%, rgb(102 204 238 / 0.28) ${a}%, rgb(102 204 238 / 0.28) ${b}%, transparent ${b}%)`);
-}
-paintBand(sliders.across.el, meta.tilt_deg.across);
-paintBand(sliders.along.el, meta.tilt_deg.along);
-$("#across-lim").textContent = `±${meta.tilt_deg.across}°`;
-$("#along-lim").textContent = `±${meta.tilt_deg.along}°`;
-function syncSliders() {
-  for (const k of Object.keys(sliders)) {
-    sliders[k].el.value = state[k];
-    sliders[k].out.textContent = `${Math.round(state[k])}°`;
-  }
-}
-for (const k of Object.keys(sliders)) {
-  sliders[k].el.addEventListener("input", () => {
-    state[k] = Number(sliders[k].el.value);
-    sliders[k].out.textContent = `${Math.round(state[k])}°`;
-    update();
-  });
-}
-$("#reset-tilt").addEventListener("click", () => {
-  state.spin = state.across = state.along = 0;
-  syncSliders();
-  update();
-});
-
-const PHYS = [
-  ["freq", "Frequency", 2, 10, 0.1, "MHz"],
-  ["atten", "Attenuation", 0, 1.2, 0.01, "dB/cm·MHz"],
-  ["tgc", "Depth gain (TGC)", 0, 4, 0.05, "dB/cm"],
-  ["scatter", "Backscatter", 0, 1, 0.01, ""],
-  ["shadow", "Shadowing", 0, 3, 0.05, ""],
-  ["speckle", "Speckle", 0, 1.2, 0.01, ""],
-  ["gain", "Gain", -20, 20, 0.5, "dB"],
-  ["range", "Dynamic range", 20, 80, 1, "dB"],
-];
-const physBox = $("#physics");
-const physInputs = {};
-for (const [key, label, min, max, step, unit] of PHYS) {
-  const row = document.createElement("label");
-  row.className = "slider";
-  row.innerHTML = `<span class="slider__label">${label}</span><input type="range" min="${min}" max="${max}" step="${step}"><output></output>`;
-  const input = row.querySelector("input");
-  const out = row.querySelector("output");
-  const show = () => (out.textContent = `${Number(state.params[key]).toFixed(step < 0.1 ? 2 : step < 1 ? 1 : 0)} ${unit}`.trim());
-  input.value = state.params[key];
-  show();
-  input.addEventListener("input", () => {
-    state.params[key] = Number(input.value);
-    show();
-    update();
-  });
-  physInputs[key] = { input, show };
-  physBox.appendChild(row);
-}
-$("#reset-physics").addEventListener("click", () => {
-  state.params = { ...DEFAULT_PARAMS };
-  for (const [key] of PHYS) {
-    physInputs[key].input.value = state.params[key];
-    physInputs[key].show();
-  }
-  update();
-});
-
-document.querySelectorAll("[data-stage]").forEach((b) =>
-  b.addEventListener("click", () => {
-    state.stage = b.dataset.stage;
-    document.querySelectorAll("[data-stage]").forEach((x) => x.classList.toggle("is-on", x === b));
-    update();
-  }),
-);
-$("#outline").addEventListener("change", (e) => {
-  state.outline = e.target.checked;
-  update();
-});
-
-// recorded frames: one chip each, jumping the probe onto that pose
-const chips = $("#frames");
-frames.forEach((fr, i) => {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "chip";
-  b.textContent = `${meta.sweeps[fr.sweep].name} · ${i + 1}`;
-  b.addEventListener("click", () => goToFrame(i));
-  chips.appendChild(b);
-});
-
-// ------------------------------------------------------------------ status + loop
-function status() {
-  const cov = Math.round(sim.coverage * 100);
-  const cv = $("#coverage");
-  cv.textContent = `Fan inside the CBCT: ${cov}%`;
-  cv.classList.toggle("is-warn", cov < 90);
-  const inRange = Math.abs(state.across) <= meta.tilt_deg.across + 1e-6 && Math.abs(state.along) <= meta.tilt_deg.along + 1e-6;
-  const tl = $("#tilt-status");
-  tl.textContent = inRange ? "Tilt within the range of the generated views" : "Tilt beyond the generated views: not checked against real ultrasound";
-  tl.classList.toggle("is-warn", !inRange);
-
-  const real = $("#real");
-  const onFrame = state.frame !== null && state.spin === 0 && state.across === 0 && state.along === 0;
-  if (state.frame !== null) {
-    real.src = `demo/data/${frames[state.frame].image}`;
-    real.hidden = false;
-  }
-  $("#real-box").classList.toggle("is-stale", state.frame === null || !onFrame);
-  $("#real-note").textContent =
-    state.frame === null ? "Pick a recorded frame to compare" : onFrame ? "The real frame at this pose" : "Real frame at the recorded pose (the probe has moved)";
-  chips.querySelectorAll(".chip").forEach((c, i) => c.classList.toggle("is-on", i === state.frame && onFrame));
-}
-
-function frame() {
-  if (dirty && state.pos) {
-    dirty = false;
-    const m = poseMatrix();
-    probe.matrix.copy(m);
+  state.base = baseAt(state.pos);
+  const pose = new THREE.Matrix4();
+  const tmp = new THREE.Matrix4();
+  function place() {
+    pose.makeTranslation(state.pos.x, state.pos.y, state.pos.z).multiply(state.base);
+    pose.multiply(tmp.makeRotationZ(state.spin * deg));
+    pose.multiply(tmp.makeRotationX(state.across * deg));
+    pose.multiply(tmp.makeRotationY(state.along * deg));
+    probe.matrix.copy(pose);
     probe.matrixWorldNeedsUpdate = true;
-    const e = m.elements; // column-major -> row-major
-    sim.sample([e[0], e[4], e[8], e[12], e[1], e[5], e[9], e[13], e[2], e[6], e[10], e[14], 0, 0, 0, 1]);
-    drawImages();
-    status();
   }
-  controls.update();
-  renderer.render(scene, camera);
-  requestAnimationFrame(frame);
-}
 
-// start on a recorded frame, or in the middle of the first sweep
-if (frames.length) goToFrame(0);
-else {
-  // the sweep that runs closest to the middle of the phantom
-  const mid = (sw) => sw.path[Math.floor(sw.path.length / 2)];
-  const dist = (T) => (T[3] - center.x) ** 2 + (T[11] - center.z) ** 2;
-  const T = meta.sweeps.map(mid).reduce((a, b) => (dist(b) < dist(a) ? b : a));
-  state.pos = new THREE.Vector3(T[3], T[7], T[11]);
-  state.base = rotationOf(T);
+  // ---------------------------------------------------------------- the images, from the worker
+  const W = Math.round(fan.cols * 0.5);
+  const H = Math.round(fan.rows * 0.5);
+  const views = Object.fromEntries(
+    ["us", "ct", "lab"].map((id) => {
+      const c = $(id);
+      c.width = W;
+      c.height = H;
+      return [id, c.getContext("2d")];
+    }),
+  );
+  let busy = false;
+  function ask() {
+    busy = true;
+    dirty = false;
+    const e = pose.elements; // column-major -> row-major
+    worker.postMessage({ T: [e[0], e[4], e[8], e[12], e[1], e[5], e[9], e[13], e[2], e[6], e[10], e[14], 0, 0, 0, 1], params: state.params, layer: state.layer });
+  }
+  worker.onmessage = ({ data }) => {
+    for (const id of ["us", "ct", "lab"]) views[id].putImageData(new ImageData(data[id], data.W, data.H), 0, 0);
+    texture.needsUpdate = true;
+    busy = false;
+    box.classList.add("has-image");
+  };
+  worker.onerror = (err) => fail(box, err);
+
+  // ---------------------------------------------------------------- whose hands it is in
+  let dirty = true; // the images are out of date
+  let mine = false;
+  const take = (straighten = false) => {
+    if (mine) return;
+    mine = true;
+    if (straighten) state.aim.across = state.aim.along = 0;
+    $("hint").classList.add("is-done");
+  };
+  // until then: down each recorded sweep and back, rocking the probe across
+  let auto = 0;
+  const lengths = paths.map((pts) => pts.reduce((a, q, i) => a + (i ? q.distanceTo(pts[i - 1]) : 0), 0));
+  function stroll(dt) {
+    auto += dt;
+    const per = 9; // s per sweep, there and back
+    const k = Math.floor(auto / per) % paths.length;
+    const u = (auto % per) / per;
+    const pts = paths[k];
+    let at = (0.5 - 0.5 * Math.cos(2 * Math.PI * u)) * lengths[k];
+    let i = 1;
+    while (i < pts.length - 1 && at > pts[i].distanceTo(pts[i - 1])) at -= pts[i].distanceTo(pts[i - 1]), i++;
+    state.to.lerpVectors(pts[i - 1], pts[i], clamp(at / Math.max(1e-6, pts[i].distanceTo(pts[i - 1])), 0, 1));
+    state.aim.across = 20 * Math.sin(auto * 0.9);
+  }
+
+  // ---------------------------------------------------------------- scanning with the pointer
+  const ray = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const canvas = stage.renderer.domElement;
+  // the probe presses straight down, so it goes to the skin above the point under the pointer
+  const fall = new THREE.Vector3(0, 0, -1);
+  const onBody = (e) => {
+    const r = canvas.getBoundingClientRect();
+    ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2);
+    ray.setFromCamera(ndc, camera);
+    const hit = ray.intersectObject(shell, false)[0];
+    if (!hit) return null;
+    ray.set(hit.point.setZ(1), fall);
+    const top = ray.intersectObject(shell, false)[0];
+    return top ? cbct.worldToLocal(top.point) : null;
+  };
+  cbct.updateMatrixWorld(true);
+  let scanning = false;
+  canvas.addEventListener(
+    "pointerdown",
+    (e) => {
+      const at = onBody(e);
+      if (!at) return;
+      take(true);
+      scanning = true;
+      controls.enabled = false;
+      canvas.setPointerCapture(e.pointerId);
+      state.to.copy(at);
+    },
+    { capture: true },
+  );
+  canvas.addEventListener("pointermove", (e) => {
+    const at = onBody(e);
+    if (scanning && at) state.to.copy(at);
+    else if (!scanning) canvas.style.cursor = at ? "pointer" : "";
+  });
+  for (const t of ["pointerup", "pointercancel"])
+    canvas.addEventListener(t, () => {
+      scanning = false;
+      controls.enabled = true;
+    });
+  controls.addEventListener("start", take);
+
+  // ---------------------------------------------------------------- the tilt pad
+  const pad = $("pad");
+  const knob = $("knob");
+  const MAX = { across: 40, along: 30 }; // the pad's edge
+  const lim = meta.tilt_deg; // the tilts the generated views used
+  $("band").setAttribute("rx", (lim.across / MAX.across) * 0.78);
+  $("band").setAttribute("ry", (lim.along / MAX.along) * 0.78);
+  let tilting = false;
+  const tilt = (e) => {
+    const r = pad.getBoundingClientRect();
+    let x = ((e.clientX - r.left) / r.width) * 2 - 1;
+    let y = ((e.clientY - r.top) / r.height) * 2 - 1;
+    const d = Math.hypot(x, y) / 0.78;
+    if (d > 1) (x /= d), (y /= d);
+    state.aim.across = (x / 0.78) * MAX.across;
+    state.aim.along = (-y / 0.78) * MAX.along;
+  };
+  pad.addEventListener("pointerdown", (e) => {
+    take();
+    tilting = true;
+    pad.setPointerCapture(e.pointerId);
+    tilt(e);
+  });
+  pad.addEventListener("pointermove", (e) => tilting && tilt(e));
+  for (const t of ["pointerup", "pointercancel"]) pad.addEventListener(t, () => (tilting = false));
+  pad.addEventListener("dblclick", () => (state.aim.across = state.aim.along = 0));
+  pad.addEventListener("keydown", (e) => {
+    const k = { ArrowLeft: [-2, 0], ArrowRight: [2, 0], ArrowUp: [0, 2], ArrowDown: [0, -2] }[e.key];
+    if (!k) return;
+    take();
+    state.aim.across = clamp(state.aim.across + k[0], -MAX.across, MAX.across);
+    state.aim.along = clamp(state.aim.along + k[1], -MAX.along, MAX.along);
+    e.preventDefault();
+  });
+
+  $("turn").addEventListener("click", () => {
+    take();
+    state.spinTo = state.spinTo ? 0 : 90;
+    $("turn").classList.toggle("is-on", !!state.spinTo);
+  });
+
+  document.querySelectorAll("[data-layer]").forEach((b) =>
+    b.addEventListener("click", () => {
+      state.layer = b.dataset.layer;
+      document.querySelectorAll("[data-layer]").forEach((x) => x.classList.toggle("is-on", x === b));
+      dirty = true;
+    }),
+  );
+
+  // the physics, for the curious
+  const PHYS = [
+    ["freq", "Frequency", 2, 10, 0.1, "MHz"],
+    ["atten", "Attenuation", 0, 1.2, 0.01, "dB/cm/MHz"],
+    ["tgc", "Depth gain", 0, 4, 0.05, "dB/cm"],
+    ["scatter", "Backscatter", 0, 1, 0.01, ""],
+    ["shadow", "Shadowing", 0, 3, 0.05, ""],
+    ["speckle", "Speckle", 0, 1.2, 0.01, ""],
+    ["gain", "Gain", -20, 20, 0.5, "dB"],
+    ["range", "Dynamic range", 20, 80, 1, "dB"],
+  ];
+  for (const [key, label, min, max, step, unit] of PHYS) {
+    const row = document.createElement("label");
+    row.innerHTML = `<span>${label}</span><output></output><input type="range" min="${min}" max="${max}" step="${step}" value="${state.params[key]}" />`;
+    const out = row.querySelector("output");
+    const input = row.querySelector("input");
+    const show = () => {
+      out.textContent = `${(+state.params[key]).toFixed(step < 0.1 ? 2 : step < 1 ? 1 : 0)} ${unit}`.trim();
+      input.style.setProperty("--at", `${((state.params[key] - min) / (max - min)) * 100}%`);
+    };
+    show();
+    input.addEventListener("input", () => {
+      state.params[key] = +input.value;
+      show();
+      dirty = true;
+    });
+    $("physics").append(row);
+  }
+
+  // ---------------------------------------------------------------- the loop
+  let shown = "";
+  const last = { pos: new THREE.Vector3(), spin: NaN, across: NaN, along: NaN };
+  stage.run((dt) => {
+    if (!mine && !reduced) stroll(dt);
+    state.pos.lerp(state.to, Math.min(1, dt * 10));
+    state.spin += (state.spinTo - state.spin) * Math.min(1, dt * 6);
+    for (const k of ["across", "along"]) {
+      state[k] += (state.aim[k] - state[k]) * Math.min(1, dt * 12);
+      if (Math.abs(state[k] - state.aim[k]) < 0.02) state[k] = state.aim[k];
+    }
+    if (Math.abs(state.spin - state.spinTo) < 0.05) state.spin = state.spinTo;
+    state.base = baseAt(state.pos);
+    knob.style.transform = `translate(${(state.across / MAX.across) * 78 * 0.5}%, ${(-state.along / MAX.along) * 78 * 0.5}%) translate(-50%, -50%)`;
+
+    const moved = last.pos.distanceToSquared(state.pos) > 1e-4 || last.spin !== state.spin || last.across !== state.across || last.along !== state.along;
+    if (moved) {
+      last.pos.copy(state.pos);
+      Object.assign(last, { spin: state.spin, across: state.across, along: state.along });
+      place();
+      dirty = true;
+    }
+    if (dirty && !busy) ask();
+
+    const out = Math.abs(state.across) > lim.across + 0.5 || Math.abs(state.along) > lim.along + 0.5;
+    const text = `Tilted ${Math.abs(Math.round(state.across))}&deg; across, ${Math.abs(Math.round(state.along))}&deg; along: ${out ? "<em>beyond the generated views, not checked against real ultrasound</em>" : "within the range of the generated views"}`;
+    if (text !== shown) {
+      shown = text;
+      $("read").innerHTML = text;
+      pad.classList.toggle("is-out", out);
+    }
+  });
 }
-syncSliders();
-document.body.classList.add("is-ready");
-requestAnimationFrame(frame);
