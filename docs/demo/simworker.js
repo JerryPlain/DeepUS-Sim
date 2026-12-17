@@ -1,7 +1,7 @@
 // The simulation, off the main thread so the 3-D view stays smooth: a probe pose
 // in, the ultrasound, the CBCT plane and its label out, as RGBA pixels.
-import { Simulator, Volume } from "./sim.js";
-
+// sim.js of the same version as this file
+const ready = import(`./sim.js${new URL(import.meta.url).search}`);
 let sim = null;
 let liver = 0;
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -18,7 +18,8 @@ function image(src, tone) {
   return out.data;
 }
 
-onmessage = ({ data }) => {
+onmessage = async ({ data }) => {
+  const { Simulator, Volume } = await ready;
   if (data.init) {
     const { volume, fan, ct, labels, liver: id } = data.init;
     sim = new Simulator(new Volume(volume, new Uint8Array(ct), new Uint8Array(labels)), fan);

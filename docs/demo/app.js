@@ -29,7 +29,8 @@ try {
 function run(meta, volume, surface, organBytes) {
   const box = $("stage");
   const liver = Number(Object.keys(meta.volume.label_names).find((k) => meta.volume.label_names[k] === "liver") || 0);
-  const worker = new Worker(new URL("./simworker.js", import.meta.url), { type: "module" });
+  // the worker takes this page's version along (workers do not see the import map)
+  const worker = new Worker(new URL(`./simworker.js${new URL(import.meta.url).search}`, import.meta.url), { type: "module" });
   const ct = volume.ct.slice().buffer;
   const labels = volume.labels.slice().buffer;
   worker.postMessage({ init: { volume: meta.volume, fan: meta.fan, ct, labels, liver } }, [ct, labels]);
