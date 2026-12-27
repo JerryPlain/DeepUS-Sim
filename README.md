@@ -2,7 +2,7 @@
 
 # DeepUS-Sim
 
-**Robotic ultrasound simulation from CBCT, calibrated against real robot sweeps**
+**Real-to-Sim Robotic Ultrasound from CBCT**
 
 [![Python](https://img.shields.io/badge/python-3.10%E2%80%933.12-3776AB?logo=python&logoColor=white)](#installation)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org)
@@ -368,7 +368,7 @@ If you use DeepUS-Sim or build on its ideas, please cite it:
 ```bibtex
 @software{zhou2026deepussim,
   author = {Zhou, Shijie},
-  title = {{DeepUS-Sim}: Robotic Ultrasound Simulation from CBCT},
+  title = {{DeepUS-Sim}: Real-to-Sim Robotic Ultrasound from CBCT},
   url = {https://github.com/JerryPlain/DeepUS-Sim},
   year = {2026},
 }
