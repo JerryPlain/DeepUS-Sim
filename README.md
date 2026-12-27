@@ -24,6 +24,8 @@ the robot-side animation is <a href="docs/assets/scan.gif">scan.gif</a>.</sub>
 **[Interactive demo](https://jerryplain.github.io/DeepUS-Sim/)**: drag the probe across a synthetic abdomen, tilt it,
 and watch the ultrasound, the CBCT plane and its label form live in your browser.
 
+**[Explained video](https://jerryplain.github.io/DeepUS-Sim/#video)**: the whole project in two minutes, with a voice.
+
 </div>
 
 DeepUS-Sim asks whether **one cone-beam CT (CBCT) and a handful of robot-collected ultrasound sweeps** of the same
