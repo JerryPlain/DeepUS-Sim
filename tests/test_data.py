@@ -59,3 +59,15 @@ def test_every_picture_gets_the_pose_at_which_it_was_taken():
     assert got.images[0, 0, 0] == 3 and len(got.extra["stamps"]) == len(got)
     assert np.allclose(got.poses[:, 0, 3], 0.01 * (t[3:] - 0.5))
     assert np.allclose(np.degrees(np.arctan2(got.poses[:, 1, 0], got.poses[:, 0, 0])), 9.0 * (t[3:] - 0.5))
+
+
+def test_one_grey_window_for_every_cut():
+    """An organ keeps its brightness, whatever else is in the picture."""
+    from deepussim.reslice import grey
+
+    data = np.zeros((40, 40, 40), np.float32)
+    data[5:35, 5:35, 5:35] = 1000.0
+    v = Volume(data, np.eye(4))
+    assert v.typical_tissue == 1000.0 and 0 < v.skin_level < 1000.0
+    lo, hi = v.window
+    assert np.allclose(grey(np.array([0.0, lo, 1000.0, hi, 9999.0]), v.window), [0.0, 0.0, (1000.0 - lo) / (hi - lo), 1.0, 1.0])

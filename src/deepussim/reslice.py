@@ -94,21 +94,20 @@ def render_on_us_grid(volume: Volume, T_cbct_from_probe: np.ndarray, fan: UsFan,
     return np.where(valid, values, float(fill)).reshape(fan.shape), valid.reshape(fan.shape)
 
 
-def normalize_image(img: np.ndarray) -> np.ndarray:
-    """Robust 0.5 / 99.5 percentile stretch to ``[0, 1]`` (float32)."""
-    finite = np.isfinite(img)
-    if not finite.any():
-        return np.zeros_like(img, dtype=np.float32)
-    lo, hi = np.percentile(img[finite], [0.5, 99.5])
-    if hi <= lo:
-        return np.zeros_like(img, dtype=np.float32)
-    return np.clip((img.astype(np.float32) - lo) / (hi - lo), 0.0, 1.0)
+def grey(values: np.ndarray, window: tuple[float, float]) -> np.ndarray:
+    """Volume values as grey levels in ``[0, 1]`` (float32): one window for every cut."""
+    lo, hi = window
+    return np.clip((np.asarray(values, np.float32) - lo) / (hi - lo), 0.0, 1.0)
 
 
 def cbct_on_us_grid(volume: Volume, T_cbct_from_probe: np.ndarray, fan: UsFan) -> np.ndarray:
-    """CBCT intensity on the US display grid, normalised to ``[0, 1]`` -- the renderer input."""
-    img, _ = render_on_us_grid(volume, T_cbct_from_probe, fan, order=1)
-    return normalize_image(img)
+    """The CBCT cut on the US display grid in ``[0, 1]`` -- the renderer input.
+
+    Every cut is shown in the same grey window (:attr:`Volume.window`), so an organ keeps its brightness from
+    picture to picture; outside the fan and outside the volume the cut is black.
+    """
+    img, valid = render_on_us_grid(volume, T_cbct_from_probe, fan, order=1, fill=-np.inf)
+    return np.where(valid, grey(np.where(valid, img, 0.0), volume.window), 0.0).astype(np.float32)
 
 
 def labels_on_us_grid(labels: Volume, T_cbct_from_probe: np.ndarray, fan: UsFan) -> np.ndarray:
