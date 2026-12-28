@@ -1,15 +1,14 @@
 #!/usr/bin/env python
 """Render pseudo-US at arbitrary probe poses (e.g. the novel tilt trajectories).
 
-    python scripts/render_poses.py --renderer cut --ckpt runs/cut_paired/generator.pt
+    python scripts/render_poses.py --renderer cut --ckpt runs/cut/generator.pt
     python scripts/render_poses.py --renderer physics
-    python scripts/render_poses.py --renderer physics-refined \\
-        --ckpt runs/cut_physics_refined/generator.pt
+    python scripts/render_poses.py --renderer physics-refined --ckpt runs/physics_refined/generator.pt
 
 Renderers (all on the real US display grid):
-  cut              CBCT sector --G--> US
-  physics          CBCT sector --bmode--> US
-  physics-refined  CBCT sector --bmode--> physics US --G--> US
+  cut              CBCT cut --G--> US
+  physics          CBCT cut --bmode--> US
+  physics-refined  CBCT cut --bmode--> physics US --G--> US
 
 Writes ``<out>/rendered_us.npz`` (``generated_us`` in [0, 1], ``cbct_sector``,
 ``poses_cbct_mm`` + trajectory metadata) and a preview figure.
@@ -17,6 +16,7 @@ Writes ``<out>/rendered_us.npz`` (``generated_us`` in [0, 1], ``cbct_sector``,
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -49,10 +49,10 @@ def main() -> None:
     ap.add_argument("--trajectory", type=Path, default=TRAJECTORY)
     ap.add_argument("--volume", type=Path, default=CBCT)
     ap.add_argument("--fan", type=Path, default=FAN)
-    ap.add_argument("--depth-mm", type=float, default=93.0)
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--device", default=None)
     ap.add_argument("--max-poses", type=int, default=None)
+    ap.add_argument("--jobs", type=int, default=8)
     args = ap.parse_args()
     if args.renderer != "physics" and args.ckpt is None:
         ap.error(f"--renderer {args.renderer} needs --ckpt")
@@ -61,13 +61,12 @@ def main() -> None:
     traj = np.load(args.trajectory, allow_pickle=True)
     poses = traj["poses_cbct_mm"][: args.max_poses]
     volume, fan = load_volume(args.volume), UsFan.load(args.fan)
-    cbct = np.stack([cbct_on_us_grid(volume, p, fan) for p in poses]).astype(np.float32)
-    print(f"sliced {len(cbct)} CBCT sectors")
-
-    source = cbct
-    if args.renderer in ("physics", "physics-refined"):
-        support = fan.support_mask()
-        source = np.stack([render_display(c, args.depth_mm, support=support) for c in cbct]).astype(np.float32)
+    with ThreadPoolExecutor(args.jobs) as pool:
+        cbct = np.stack(list(pool.map(lambda p: cbct_on_us_grid(volume, p, fan), poses)))
+        source = cbct
+        if args.renderer in ("physics", "physics-refined"):
+            source = np.stack(list(pool.map(lambda c: render_display(c, fan), cbct))).astype(np.float32)
+    print(f"cut the CBCT at {len(cbct)} poses")
     gen = source
     if args.renderer in ("cut", "physics-refined"):
         from deepussim.render.neural import NeuralRenderer

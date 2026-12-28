@@ -1,15 +1,14 @@
 #!/usr/bin/env python
-"""The CBCT -> US figure of the README: the three renderers on one registered frame (PDF + PNG).
+"""The CBCT -> US figure of the README: the three renderers on one frame of a held-out sweep (PDF + PNG).
 
     row 1  physics, step by step: the CBCT on the US grid, (1) reflection at interfaces,
-           (2) + diffuse backscatter, (3-4) x depth attenuation and shadowing, (5) x speckle,
+           (2) + the measured echo of the tissue, (3-4) x depth attenuation and shadowing, (5) x speckle,
            (6) log compression = the physics B-mode
-    row 2  CUT: the CBCT on the US grid through a generator trained on registered real frames
+    row 2  CUT: the CBCT on the US grid through a generator trained on the real frames of ten other sweeps
     row 3  physics-refined: the physics B-mode through a generator trained the same way
     right  the real B-mode at the same pose
 
-    python scripts/plot_renderers.py --cut runs/cut_paired/generator.pt \\
-        --refined runs/cut_physics_refined/generator.pt --out docs/assets/renderers
+    python scripts/plot_renderers.py --cut runs/cut/generator.pt --refined runs/physics_refined/generator.pt
 """
 from __future__ import annotations
 
@@ -18,69 +17,50 @@ from pathlib import Path
 
 import matplotlib as mpl
 import matplotlib.pyplot as plt
-import numpy as np
 from matplotlib.font_manager import FontProperties
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 
-from _common import CBCT, FAN, LC2_DIR, SEQUENCES, lc2_path
+from _common import CBCT, FAN, SEQUENCES, recorded_frame
 from deepussim.calib import UsFan
-from deepussim.data import load_sequence, load_volume
-from deepussim.lc2 import load_registration
+from deepussim.data import load_volume
 from deepussim.render.neural import NeuralRenderer
-from deepussim.render.physics import bmode_stages, couple_to_skin, render_display
+from deepussim.render.physics import display_stages
 from deepussim.reslice import cbct_on_us_grid
+from deepussim.viz.display import crop_box, log_view, stretch
 from deepussim.viz.style import TYPE, WIDTH, apply_style, save
 
 BOLD = FontProperties(fname=str(Path(mpl.get_data_path()) / "fonts" / "ttf" / "cmb10.ttf"))
 INK, MUTED = "#1f2430", "#5b6270"
-ROWS = [("physics", "interpretable acoustics, no training", INK),
+ROWS = [("physics", "interpretable acoustics; how strongly each grey value echoes is measured on real frames", INK),
         ("CUT", "learned CBCT-to-US translation", INK),
         ("physics-refined", "physics first, learned texture on top", INK)]
-
-
-def stretch(img, support, hi=99.5):
-    return np.clip(img / max(np.percentile(img[support], hi), 1e-6), 0, 1) * support
-
-
-def log_view(x, support, floor_db=40.0):
-    """Display a linear-amplitude map on a dB scale (as the B-mode would)."""
-    db = 20 * np.log10(np.abs(x) + 1e-6)
-    db -= np.percentile(db[support], 99.5)
-    return np.clip((db + floor_db) / floor_db, 0, 1) * support
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--cut", type=Path, required=True)
-    ap.add_argument("--refined", type=Path, default=Path("runs/cut_physics_refined/generator.pt"))
-    ap.add_argument("--frame", default="scan1:3", help="<scan>:<registered idx>")
+    ap.add_argument("--refined", type=Path, default=Path("runs/physics_refined/generator.pt"))
+    ap.add_argument("--frame", default="scan11:236", help="<scan>:<frame of the recording>")
     ap.add_argument("--volume", type=Path, default=CBCT)
     ap.add_argument("--sequences", type=Path, default=SEQUENCES)
-    ap.add_argument("--lc2-dir", type=Path, default=LC2_DIR)
     ap.add_argument("--fan", type=Path, default=FAN)
-    ap.add_argument("--depth-mm", type=float, default=93.0)
     ap.add_argument("--out", type=Path, default=Path("docs/assets/renderers"))
     args = ap.parse_args()
 
     volume, fan = load_volume(args.volume), UsFan.load(args.fan)
     support = fan.support_mask()
-    rows, cols = np.flatnonzero(support.any(1)), np.flatnonzero(support.any(0))
-    box = (slice(max(rows[0] - 3, 0), rows[-1] + 4), slice(max(cols[0] - 3, 0), cols[-1] + 4))
-    name, k = args.frame.split(":")
-    reg = load_registration(lc2_path(args.lc2_dir, name))
-    pose = reg["refined_poses"][int(k)]
-    real = stretch(load_sequence(args.sequences / f"{name}.npz").images[int(reg["indices"][int(k)])] / 255.0,
-                   support)
+    box = crop_box(support, 3)
+    picture, pose = recorded_frame(args.frame, args.sequences)
+    real = stretch(picture, support)
     cbct = cbct_on_us_grid(volume, pose, fan)
-    st = bmode_stages(couple_to_skin(cbct, support), np.linspace(0.0, args.depth_mm, cbct.shape[0]))
-    phys = render_display(cbct, args.depth_mm, support=support)
+    st = display_stages(cbct, fan)
+    phys = st["bmode"]
     cut = stretch(NeuralRenderer(args.cut, "cpu")(cbct), support)
     refined = stretch(NeuralRenderer(args.refined, "cpu")(phys), support)
-    ct_show = np.clip(cbct / max(np.percentile(cbct[support], 99.5), 1e-6), 0, 1) * support
 
-    physics_row = [("CBCT on the US grid", ct_show),
+    physics_row = [("CBCT on the US grid", cbct),
                    ("1  reflection", log_view(st["reflection"], support)),
-                   ("2  + backscatter", log_view(st["reflection"] + st["backscatter"], support)),
+                   ("2  + measured echo", log_view(st["reflection"] + st["backscatter"], support)),
                    (r"3-4  $\times$ attenuation, shadow", log_view(st["envelope"], support)),
                    (r"5  $\times$ speckle", log_view(st["speckled"], support)),
                    ("6  log compression", stretch(phys, support))]
@@ -127,7 +107,7 @@ def main() -> None:
 
     # rows 2-3: learned generators, drawn as a box spanning the middle columns
     for r, (src_label, src, out, note) in enumerate(
-            [("CBCT on the US grid", ct_show, cut, "generator trained on 150 registered real frames: "
+            [("CBCT on the US grid", cbct, cut, "trained on 1,821 real frames of ten other sweeps: "
               r"PatchGAN + PatchNCE + L1 to the real frame"),
              ("physics B-mode", stretch(phys, support), refined, "the same generator, trained with the physics "
               "B-mode as input: it only adds texture")], start=1):

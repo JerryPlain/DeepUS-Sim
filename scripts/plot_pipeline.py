@@ -1,14 +1,14 @@
 #!/usr/bin/env python
 """Overview figure of the README: DeepUS-Sim as a real -> sim -> real loop.
 
-    python scripts/plot_pipeline.py --cut runs/cut_paired/generator.pt \\
-        --refined runs/cut_physics_refined/generator.pt --out docs/assets/pipeline
+    python scripts/plot_pipeline.py --cut runs/cut/generator.pt --refined runs/physics_refined/generator.pt
 
 Real -> Sim    1 collect     a CBCT slice and a real B-mode frame of a robotic sweep
-               2 register    every frame aligned to the CBCT (CBCT / US checkerboard, fitted fan)
+               2 calibrate   one rig for all sweeps puts every frame into the CBCT (CBCT / US checkerboard)
 Sim            3 render      CBCT -> US: physics | CUT | physics-refined
                4 scale       tilted imaging planes at one real contact point
-Sim -> Real    5 check       deep-field confidence of real and generated US
+Sim -> Real    5 check       does a generated frame show the anatomy of its own real frame? Correlation with it,
+                             and with a real frame from elsewhere in the sweep (scripts/eval_renderer.py)
                6 use         a real test frame and its liver label: generated frames join the training
                              set of a downstream model, which is tested on held-out real sweeps
 
@@ -22,18 +22,17 @@ from pathlib import Path
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.colors import to_rgba
 from matplotlib.font_manager import FontProperties
 from matplotlib.patches import FancyArrowPatch, Rectangle
 from scipy.ndimage import gaussian_filter
 
-from _common import CBCT, FAN, LABELS, LC2_DIR, SEQUENCES, lc2_path
+from _common import CBCT, FAN, LABELS, SEQUENCES, recorded_frame
 from deepussim.calib import UsFan
-from deepussim.data import load_sequence, load_volume
-from deepussim.lc2 import load_registration
+from deepussim.data import load_volume
 from deepussim.render.neural import NeuralRenderer
 from deepussim.render.physics import render_display
-from deepussim.reslice import cbct_on_us_grid
+from deepussim.reslice import cbct_on_us_grid, grey
+from deepussim.viz.display import crop_box, overlay, smooth_mask, stretch
 from deepussim.viz.style import TYPE, WIDTH, C, apply_style, save
 from plot_scaleup import TILT_COLORS, TILTS, cross_section
 
@@ -43,27 +42,17 @@ ZONES = [(r"Real $\rightarrow$ Sim: anchor the simulator to real scans", "", "",
          ("Sim: generate aligned, labelled data", "", "", ""),
          (r"Sim $\rightarrow$ Real: does it help on real data?", "", "", "")]
 CARDS = [("Collect", "CBCT and robotic sweeps", ""),
-         ("Register", "every frame to the CBCT", ""),
+         ("Calibrate", "one rig for all sweeps", ""),
          ("Render", "physics, CUT, refined", ""),
          ("Scale", "tilt at real contact points", ""),
-         ("Check", "real (grey) vs generated", ""),
+         ("Check", "right frame vs wrong (grey)", ""),
          ("Use", "train with it, test on real", "")]
-
-
-def stretch(img, support, hi=99.5):
-    return np.clip(img / max(np.percentile(img[support], hi), 1e-6), 0, 1) * support
 
 
 def checkerboard(a: np.ndarray, b: np.ndarray, n: int = 5) -> np.ndarray:
     rr, cc = np.indices(a.shape)
     tiles = ((rr * n // a.shape[0]) + (cc * n // a.shape[1])) % 2 == 0
     return np.where(tiles, a, b)
-
-
-def overlay(us: np.ndarray, mask: np.ndarray, color: str, alpha: float = 0.25) -> np.ndarray:
-    rgb = np.repeat(us[..., None], 3, axis=2)
-    rgb[mask] = (1 - alpha) * rgb[mask] + alpha * np.asarray(to_rgba(color)[:3])
-    return rgb
 
 
 def crop_to_aspect(img: np.ndarray, aspect: float, cx: float = 0.5, cy: float = 0.5) -> np.ndarray:
@@ -81,46 +70,39 @@ def crop_to_aspect(img: np.ndarray, aspect: float, cx: float = 0.5, cy: float = 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--cut", type=Path, required=True)
-    ap.add_argument("--refined", type=Path, default=Path("runs/cut_physics_refined/generator.pt"))
-    ap.add_argument("--frame", default="scan1:3", help="<scan>:<registered idx>")
+    ap.add_argument("--refined", type=Path, default=Path("runs/physics_refined/generator.pt"))
+    ap.add_argument("--frame", default="scan11:236", help="<scan>:<frame of the recording>")
     ap.add_argument("--volume", type=Path, default=CBCT)
     ap.add_argument("--labels", type=Path, default=LABELS)
     ap.add_argument("--sequences", type=Path, default=SEQUENCES)
-    ap.add_argument("--lc2-dir", type=Path, default=LC2_DIR)
     ap.add_argument("--fan", type=Path, default=FAN)
-    ap.add_argument("--realism", type=Path, default=Path("figures/physics_realism/deep_conf_scores.npz"))
+    ap.add_argument("--check", type=Path, default=Path("figures/renderer_eval/renderer_eval.npz"))
+    ap.add_argument("--checked", default="physics-refined", help="the renderer of eval_renderer.py that is shown")
     ap.add_argument("--test", type=Path, default=Path("data/liver_seg/test"))
-    ap.add_argument("--test-index", type=int, default=23)
+    ap.add_argument("--test-index", type=int, default=92)
     ap.add_argument("--out", type=Path, default=Path("docs/assets/pipeline"))
     args = ap.parse_args()
 
     volume, labels, fan = load_volume(args.volume), load_volume(args.labels), UsFan.load(args.fan)
-    name, k = args.frame.split(":")
-    reg = load_registration(lc2_path(args.lc2_dir, name))
-    pose = reg["refined_poses"][int(k)]
+    picture, pose = recorded_frame(args.frame, args.sequences)
     support = fan.support_mask()
-    rows, cols = np.flatnonzero(support.any(1)), np.flatnonzero(support.any(0))
-    box = (slice(max(rows[0] - 4, 0), rows[-1] + 5), slice(max(cols[0] - 4, 0), cols[-1] + 5))
+    box = crop_box(support)
     aspect = (box[0].stop - box[0].start) / (box[1].stop - box[1].start)
 
-    real = stretch(load_sequence(args.sequences / f"{name}.npz").images[int(reg["indices"][int(k)])] / 255.0,
-                   support)
+    real = stretch(picture, support)
     cbct = cbct_on_us_grid(volume, pose, fan)
-    phys_raw = render_display(cbct, support=support)
+    phys_raw = render_display(cbct, fan)
     renders = [stretch(phys_raw, support), stretch(NeuralRenderer(args.cut, "cpu")(cbct), support),
                stretch(NeuralRenderer(args.refined, "cpu")(phys_raw), support)]
     col, b0, bw = np.indices(real.shape)[1], box[1].start, box[1].stop - box[1].start
     split = np.where(col < b0 + bw / 3, renders[0], np.where(col < b0 + 2 * bw / 3, renders[1], renders[2]))
     u, w = np.linspace(-62, 62, 373), np.linspace(-14, 112, 379)
     ct_x, liver_x = cross_section(volume, labels, pose, u, w)
-    scores = np.load(args.realism)
+    check = np.load(args.check)
     test_img = stretch(np.load(args.test / "images.npy", mmap_mode="r")[args.test_index] / 255.0, support)
-    test_mask = (gaussian_filter(np.load(args.test / "masks.npy", mmap_mode="r")[args.test_index].astype(float), 6)
-                 > 0.5) & support
+    test_mask = smooth_mask(np.load(args.test / "masks.npy", mmap_mode="r")[args.test_index], 6) & support
     vox = volume.mm_to_voxel((pose[:3, 3] + 0.5 * fan.depth_mm * pose[:3, 2])[None])[0]
-    ct_slice = volume.data[:, :, int(round(vox[2]))].T.astype(float)
-    lo, hi = np.percentile(ct_slice, [1, 99.5])
-    ct_slice = crop_to_aspect(np.clip((ct_slice - lo) / (hi - lo), 0, 1), aspect)
+    ct_slice = crop_to_aspect(grey(volume.data[:, :, int(round(vox[2]))].T, volume.window), aspect)
 
     # ---- layout (inches): six equal panels, brackets above, two-line labels below ----------------
     apply_style()
@@ -151,15 +133,14 @@ def main() -> None:
             for sp in ins.spines.values():
                 sp.set_edgecolor("white")
                 sp.set_linewidth(0.6)
-        elif i == 1:                                         # CBCT / US checkerboard at the registered pose
+        elif i == 1:                                         # CBCT / US checkerboard at the calibrated pose
             ax.imshow(checkerboard(cbct, real)[box], cmap="gray", vmin=0, vmax=1)
         elif i == 2:                                         # physics | CUT | physics-refined
             ax.imshow(split[box], cmap="gray", vmin=0, vmax=1)
             for t in (1, 2):
                 ax.axvline((box[1].stop - box[1].start) * t / 3, color="white", lw=0.5)
         elif i == 3:                                         # tilted planes at one contact point
-            show = np.clip((ct_x - 15000) / 12000, 0, 1)
-            ax.imshow(show, cmap="gray", extent=(u[0], u[-1], w[-1], w[0]), interpolation="lanczos")
+            ax.imshow(grey(ct_x, volume.window), cmap="gray", vmin=0, vmax=1, extent=(u[0], u[-1], w[-1], w[0]), interpolation="lanczos")
             for a in TILTS + (0,):
                 d = np.array([-np.sin(np.deg2rad(a)), np.cos(np.deg2rad(a))]) * fan.depth_mm
                 ax.plot([0, d[0]], [0, d[1]], color=TILT_COLORS.get(a, "white"), lw=1.1 if a else 1.4)
@@ -167,12 +148,12 @@ def main() -> None:
             ax.set_xlim(u[0], u[-1])
             ax.set_ylim(w[-1], w[0])
             ax.set_aspect("auto")
-        elif i == 4:                                         # deep-field confidence, real vs generated
+        elif i == 4:                                         # the anatomy of the right frame, and of a wrong one
             ax.set_axis_on()
-            bins = np.linspace(0, 0.38, 24)
-            ax.hist(scores["real"], bins=bins, density=True, color="#c8cbd0", lw=0)
-            for key_, color in (("cut", C["ours"]), ("physics", C["red"]), ("physics-refined", C["green"])):
-                ax.hist(scores[key_], bins=bins, density=True, histtype="step", color=color, lw=0.8)
+            bins = np.linspace(-0.8, 0.9, 30)
+            ax.hist(check[f"{args.checked}|other"], bins=bins, density=True, color="#c8cbd0", lw=0)
+            ax.hist(check[f"{args.checked}|own"], bins=bins, density=True, histtype="step", color=C["ours"], lw=1.0)
+            ax.axvline(0, color=INK, lw=0.4)
             ax.set_xticks([]), ax.set_yticks([])
             ax.grid(False)
             for side, sp in ax.spines.items():

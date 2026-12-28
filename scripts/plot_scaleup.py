@@ -1,15 +1,14 @@
 #!/usr/bin/env python
-"""The scale-up figure of the README: why registered real frames let the simulator multiply data.
+"""The scale-up figure of the README: why calibrated real frames let the simulator multiply data.
 
-    1 one registered real frame: the US image and its pose in the CBCT
+    1 one real frame of a training sweep: the US image and its pose in the CBCT
     2 the same contact point in the simulator, as a cross-section through the CBCT across the probe:
       the real imaging plane and the tilted planes that the simulator can cut there
-    3 the simulated US of some of those planes, each with its liver label from the CBCT
-    4 the funnel from 15 real sweeps to the generated set
+    3 the simulated US (physics-refined) of some of those planes, each with its liver label from the CBCT
 
-    python scripts/plot_scaleup.py --cut runs/cut_paired/generator.pt --out docs/assets/scaleup
+    python scripts/plot_scaleup.py --refined runs/physics_refined/generator.pt --out docs/assets/scaleup
 
-The share of candidate poses that stay inside the CBCT is cached in ``--cache`` (about a minute).
+It also prints how many tilted poses there were to choose from (``<trajectory>_info.json``).
 """
 from __future__ import annotations
 
@@ -24,13 +23,14 @@ from matplotlib.font_manager import FontProperties
 from matplotlib.patches import FancyArrowPatch, Rectangle
 from scipy.ndimage import gaussian_filter, map_coordinates
 
-from _common import CBCT, FAN, LABELS, LC2_DIR, SEQUENCES, lc2_path
+from _common import CBCT, FAN, LABELS, SEQUENCES, TRAJECTORY, recorded_frame
 from deepussim.calib import UsFan
-from deepussim.data import load_sequence, load_volume, natural_key
+from deepussim.data import load_volume
 from deepussim.labels import LIVER
-from deepussim.lc2 import load_registration
-from deepussim.reslice import cbct_on_us_grid, fraction_inside, labels_on_us_grid, reslice_polar
-from deepussim.trajectory import TiltConfig, resample_poses, tilt_pose
+from deepussim.render.physics import render_display
+from deepussim.reslice import cbct_on_us_grid, grey, labels_on_us_grid
+from deepussim.trajectory import tilt_pose
+from deepussim.viz.display import crop_box, overlay, smooth_mask, stretch
 from deepussim.viz.style import TYPE, WIDTH, C, apply_style, save
 
 BOLD = FontProperties(fname=str(Path(mpl.get_data_path()) / "fonts" / "ttf" / "cmb10.ttf"))
@@ -45,32 +45,6 @@ def tilt_color(a: float):
     return TILT_COLORS.get(int(a), "white")
 
 
-def crop_box(mask: np.ndarray, pad: int = 2):
-    rows, cols = np.flatnonzero(mask.any(1)), np.flatnonzero(mask.any(0))
-    return slice(max(rows[0] - pad, 0), rows[-1] + pad + 1), slice(max(cols[0] - pad, 0), cols[-1] + pad + 1)
-
-
-def stretch(img: np.ndarray, support: np.ndarray) -> np.ndarray:
-    top = np.percentile(img[support], 99.5)
-    return np.clip(img / max(top, 1e-6), 0, 1) * support
-
-
-def renderable_share(args) -> tuple[int, int]:
-    """``(candidates, inside)``: tilted candidate poses and those with >= 90 % of the fan in the CBCT."""
-    if args.cache.exists():
-        d = json.loads(args.cache.read_text())
-        return d["candidates"], d["inside"]
-    volume, geom = load_volume(args.volume), UsFan.load(args.fan).to_probe_geometry(n_ax=96, n_lat=48)
-    cfg = TiltConfig()
-    files = sorted(args.lc2_dir.glob("scan*.npz"), key=natural_key)
-    cand = [tilt_pose(p, la, el) for f in files for la in cfg.lat_tilts_deg for el in cfg.elev_tilts_deg
-            for p in resample_poses(load_registration(f)["refined_poses"], cfg.per_line)]
-    inside = sum(fraction_inside(reslice_polar(volume, p, geom)) >= cfg.min_inside for p in cand)
-    args.cache.parent.mkdir(parents=True, exist_ok=True)
-    args.cache.write_text(json.dumps({"candidates": len(cand), "inside": int(inside)}) + "\n")
-    return len(cand), int(inside)
-
-
 def cross_section(volume, labels, pose, u, w):
     """CBCT and liver on the plane through the probe face spanned by the probe's y and z (beam) axes."""
     U, Wd = np.meshgrid(u, w)
@@ -83,15 +57,13 @@ def cross_section(volume, labels, pose, u, w):
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--cut", type=Path, required=True)
-    ap.add_argument("--frame", default="scan1:3", help="<scan>:<registered idx>")
+    ap.add_argument("--refined", type=Path, default=Path("runs/physics_refined/generator.pt"))
+    ap.add_argument("--frame", default="scan8:266", help="<scan>:<frame of the recording>")
     ap.add_argument("--volume", type=Path, default=CBCT)
     ap.add_argument("--labels", type=Path, default=LABELS)
     ap.add_argument("--sequences", type=Path, default=SEQUENCES)
-    ap.add_argument("--lc2-dir", type=Path, default=LC2_DIR)
     ap.add_argument("--fan", type=Path, default=FAN)
-    ap.add_argument("--trajectory", type=Path, default=Path("data/trajectories/tilt.npz"))
-    ap.add_argument("--cache", type=Path, default=Path("figures/scaleup/candidates.json"))
+    ap.add_argument("--trajectory", type=Path, default=TRAJECTORY)
     ap.add_argument("--out", type=Path, default=Path("docs/assets/scaleup"))
     args = ap.parse_args()
 
@@ -99,22 +71,18 @@ def main() -> None:
 
     volume, labels, fan = load_volume(args.volume), load_volume(args.labels), UsFan.load(args.fan)
     support = fan.support_mask()
-    box = crop_box(support)
-    name, k = args.frame.split(":")
-    reg = load_registration(lc2_path(args.lc2_dir, name))
-    pose = reg["refined_poses"][int(k)]
-    real = stretch(load_sequence(args.sequences / f"{name}.npz").images[int(reg["indices"][int(k)])] / 255.0,
-                   support)
-    cut = NeuralRenderer(args.cut, "cpu")
+    box = crop_box(support, 2)
+    picture, pose = recorded_frame(args.frame, args.sequences)
+    real = stretch(picture, support)
+    refined = NeuralRenderer(args.refined, "cpu")
     views = {}
     for a in SHOW:
         q = tilt_pose(pose, a, 0.0)
-        liver = gaussian_filter((labels_on_us_grid(labels, q, fan) == LIVER).astype(float), 5) > 0.5
-        views[a] = (stretch(cut(cbct_on_us_grid(volume, q, fan)), support), liver & support)
+        liver = smooth_mask(labels_on_us_grid(labels, q, fan) == LIVER, 5)
+        views[a] = (stretch(refined(render_display(cbct_on_us_grid(volume, q, fan), fan)), support), liver & support)
     u, w = np.linspace(-80, 80, 481), np.linspace(-22, 128, 451)
     ct, liver_x = cross_section(volume, labels, pose, u, w)
-    n_cand, n_inside = renderable_share(args)
-    n_kept = len(np.load(args.trajectory)["poses_cbct_mm"])
+    tilted = json.loads(args.trajectory.with_name(args.trajectory.stem + "_info.json").read_text())
 
     apply_style()
     W = WIDTH["text"]
@@ -142,15 +110,14 @@ def main() -> None:
     xc = xb + wb + gap
     base = cap
 
-    # (a) the registered real frame
+    # (a) the real frame
     ax = fig.add_axes((fx(xa), fy(base + (hc - ha_) / 2), fx(wa), fy(ha_)))
     ax.imshow(real[box], cmap="gray", vmin=0, vmax=1, interpolation="lanczos")
     ax.set_axis_off()
 
     # (b) cross-section through the CBCT across the probe, with the imaging planes
     ax = fig.add_axes((fx(xb), fy(base + 0.2), fx(wb), fy(hb)))
-    show = np.clip((ct - 15000) / (27000 - 15000), 0, 1)
-    ax.imshow(show, cmap="gray", extent=(u[0], u[-1], w[-1], w[0]), vmin=0, vmax=1, interpolation="lanczos")
+    ax.imshow(grey(ct, volume.window), cmap="gray", extent=(u[0], u[-1], w[-1], w[0]), vmin=0, vmax=1, interpolation="lanczos")
     tint = np.zeros((*liver_x.shape, 4))
     tint[liver_x] = (*mpl.colors.to_rgb(C["cyan"]), 0.22)
     ax.imshow(tint, extent=(u[0], u[-1], w[-1], w[0]), interpolation="nearest")
@@ -174,9 +141,7 @@ def main() -> None:
         y = base + (1 - r) * (th + 0.22)
         ax = fig.add_axes((fx(x), fy(y), fx(tw), fy(th)))
         img, liver = views[a]
-        rgb = np.repeat(img[..., None], 3, axis=2)
-        rgb[liver] = 0.72 * rgb[liver] + 0.28 * np.asarray(mpl.colors.to_rgb(C["cyan"]))
-        ax.imshow(rgb[box[0], box[1]], interpolation="lanczos")
+        ax.imshow(overlay(img, liver, C["cyan"], 0.28)[box[0], box[1]], interpolation="lanczos")
         if liver.any():
             ax.contour(gaussian_filter(liver[box].astype(float), 2), [0.5], colors=[C["cyan"]], linewidths=0.6)
         ax.set_axis_off()
@@ -188,7 +153,7 @@ def main() -> None:
         fig.add_artist(FancyArrowPatch((fx(x0 + 0.04), fy(base + hc / 2)), (fx(x1 - 0.04), fy(base + hc / 2)),
                                        transform=fig.transFigure, arrowstyle="-|>", mutation_scale=7, lw=0.7,
                                        color=INK))
-    for x, wd, head, sub in ((xa, wa, "(a) a registered real frame", "one of 150, from 15 robotic sweeps"),
+    for x, wd, head, sub in ((xa, wa, "(a) a real frame", "one of 1,821 from ten training sweeps"),
                              (xb, wb, "(b) new imaging planes at its contact point",
                               "cross-section through the CBCT across the probe; cyan: liver"),
                              (xc, 2 * tw + 0.08, "(c) the simulated views",
@@ -196,7 +161,8 @@ def main() -> None:
         fig.text(fx(x + wd / 2), fy(cap - 0.1), head, ha="center", va="top", fontsize=TYPE["small"], color=INK)
         fig.text(fx(x + wd / 2), fy(cap - 0.23), sub, ha="center", va="top", fontsize=TYPE["tiny"], color=MUTED)
     save(fig, args.out)
-    print(f"wrote {args.out}.pdf / .png  ({n_cand} candidates, {n_inside} inside, {n_kept} kept)")
+    print(f"wrote {args.out}.pdf / .png  ({tilted['n_candidates']} tilted poses, {tilted['n_inside']} inside the CBCT, "
+          f"{tilted['n_poses']} kept)")
 
 
 if __name__ == "__main__":
