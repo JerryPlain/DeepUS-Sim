@@ -58,6 +58,34 @@ class Look:
                 "nakagami_w1": wasserstein(self.m, other.m)}
 
 
+def load_renderers(specs: list[str], pairs: Path, twin: dict[int, int], pool: ThreadPoolExecutor, untrained: bool = True,
+                   device: str | None = None) -> dict:
+    """``{name: function}``. Each function takes indices into ``pairs`` and returns the pictures, ``(N, H, W)`` in [0, 1].
+
+    ``specs`` are ``NAME=generator[@pairs]``; ``twin`` names the training frame with the nearest view for every index.
+    """
+    index, real, fan = np.load(pairs / "index.npz"), np.load(pairs / "us.npy", mmap_mode="r"), load_default_fan()
+    support, renderers = fan.support_mask(), {}
+    if untrained:
+        renderers[NEAREST] = lambda at: np.stack([real[twin[i]] for i in at.tolist()]).astype(np.float32) / 255.0
+        cuts = np.load(pairs / "source.npy", mmap_mode="r")
+        for name, params in PHYSICS.items():
+            renderers[name] = lambda at, p=params: np.stack(
+                list(pool.map(lambda i: render_display(cuts[i] / 255.0, fan, p), at))).astype(np.float32)
+    for spec in specs:
+        from deepussim.render.neural import NeuralRenderer
+
+        name, rest = spec.split("=", 1)
+        path, _, own = rest.partition("@")
+        own = Path(own or pairs)
+        same = np.load(own / "index.npz")
+        if not (np.array_equal(same["sweep"], index["sweep"]) and np.array_equal(same["frame"], index["frame"])):
+            raise SystemExit(f"{own} does not hold the same frames as {pairs} (see build_pairs.py --frames-of)")
+        source, net = np.load(own / "source.npy", mmap_mode="r"), NeuralRenderer(path, device)
+        renderers[name] = lambda at, src=source, g=net: g.render_batch(np.stack([src[i] for i in at])) * support
+    return renderers
+
+
 def plot(table: dict, out: Path) -> None:
     """One row per renderer: every sweep a dot, filled for the frame's own real picture, open for another one."""
     from deepussim.viz.style import TYPE, C, figure, save
@@ -107,25 +135,8 @@ def main() -> None:
 
     held, train = np.concatenate(parts), np.flatnonzero(~np.isin(index["sweep"], args.sweeps))
     near, near_mm = nearest_views(index["poses"][held], index["poses"][train], fan)
-    renderers = {}
-    if not args.only_given:
-        twin = dict(zip(held.tolist(), train[near].tolist()))
-        renderers[NEAREST] = lambda at: np.stack([real[twin[i]] for i in at.tolist()]).astype(np.float32) / 255.0
-        cuts = np.load(args.pairs / "source.npy", mmap_mode="r")
-        for name, params in PHYSICS.items():
-            renderers[name] = lambda at, p=params: np.stack(
-                list(pool.map(lambda i: render_display(cuts[i] / 255.0, fan, p), at))).astype(np.float32)
-    for spec in args.ckpt:
-        from deepussim.render.neural import NeuralRenderer
-
-        name, rest = spec.split("=", 1)
-        path, _, pairs = rest.partition("@")
-        pairs = Path(pairs or args.pairs)
-        same = np.load(pairs / "index.npz")
-        if not (np.array_equal(same["sweep"], index["sweep"]) and np.array_equal(same["frame"], index["frame"])):
-            raise SystemExit(f"{pairs} does not hold the same frames as {args.pairs} (see build_pairs.py --frames-of)")
-        source, net = np.load(pairs / "source.npy", mmap_mode="r"), NeuralRenderer(path, args.device)
-        renderers[name] = lambda at, src=source, g=net: g.render_batch(np.stack([src[i] for i in at])) * support
+    renderers = load_renderers(args.ckpt, args.pairs, dict(zip(held.tolist(), train[near].tolist())), pool,
+                               untrained=not args.only_given, device=args.device)
 
     looks, table = Look(support), {}
     frames = {"sweep": index["sweep"][held], "frame": index["frame"][held], "nearest_mm": near_mm}
