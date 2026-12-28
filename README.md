@@ -11,157 +11,172 @@
 [![Tests](https://github.com/JerryPlain/DeepUS-Sim/actions/workflows/tests.yml/badge.svg)](https://github.com/JerryPlain/DeepUS-Sim/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-<a href="docs/assets/trailer.mp4"><img src="docs/assets/trailer.gif" width="100%" alt="The FR3 replaying a recorded sweep in Genesis, the real robot collecting data, and the simulated against the real ultrasound"/></a>
+<a href="docs/assets/trailer.mp4"><img src="docs/assets/trailer.gif" width="100%" alt="A simulated Franka arm repeats a recorded ultrasound sweep on a phantom, next to the real robot. Below, the CBCT cut, two simulated ultrasound images and the real one, all showing the same vessels."/></a>
 
-<sub>The FR3 replays a recorded, registered sweep in Genesis on the phantom built from its CBCT, force-servoed
-onto the skin (median 4.3 N); the US plane is drawn where it cuts the body. The real robot slides in, filmed
-from the same side during data collection (not the same sweep). Below: at each recorded pose, the CBCT on
-the US plane, the physics-based and the learned (CUT) US, and the real B-mode.
-<a href="docs/assets/trailer.mp4">Full video (1080p, 60 fps)</a> &middot; <a href="docs/assets/trailer_4k.mp4">4K</a>
-&middot; <code>scripts/render_trailer.py</code>;
-the robot-side animation is <a href="docs/assets/scan.gif">scan.gif</a>.</sub>
+<sub>Left: a Franka FR3 repeats a recorded sweep in simulation, on the phantom built from its CBCT; the ultrasound plane is drawn where it cuts the body.
+Right: the real robot while data is collected (another sweep). Below: what the probe sees at every recorded pose, in the CBCT, in two simulators and in reality.
+The networks have never seen this sweep. <a href="docs/assets/trailer.mp4">Full video</a> &middot; <a href="docs/assets/trailer_4k.mp4">4K</a></sub>
 
-**[Interactive demo](https://jerryplain.github.io/DeepUS-Sim/)**: drag the probe across a synthetic abdomen, tilt it,
-and watch the ultrasound, the CBCT plane and its label form live in your browser.
-
-**[Explained video](https://jerryplain.github.io/DeepUS-Sim/#video)**: the whole project in two minutes, with a voice.
+**[Scan in your browser](https://jerryplain.github.io/DeepUS-Sim/)** &nbsp;·&nbsp; **[Watch it explained](https://jerryplain.github.io/DeepUS-Sim/#video)** &nbsp;·&nbsp; [Results](#results) &nbsp;·&nbsp; [How it works](#how-it-works) &nbsp;·&nbsp; [Installation](#installation) &nbsp;·&nbsp; [Use it with your own robot](docs/collecting_data.md)
 
 </div>
 
-DeepUS-Sim asks whether **one cone-beam CT (CBCT) and a handful of robot-collected ultrasound sweeps** of the same
-phantom can be turned into **many labelled ultrasound images that help a model on real data**. It runs
-one loop, **Real &rarr; Sim &rarr; Real**:
+---
 
-1. **Real &rarr; Sim.** Every real US frame is registered to the CBCT, so the simulator knows which CBCT
-   plane each frame shows.
-2. **Sim.** Ultrasound is rendered from any CBCT plane (three renderers), and the data is scaled up by
-   tilting the probe at real contact points. Every generated view comes with its pose and an organ
-   label for free.
-3. **Sim &rarr; Real.** The generated images are checked for realism, added to the training set of a
-   downstream model, and the model is **tested on held-out real sweeps**. Nothing is deployed on the
-   robot: *real* means evaluated on real data.
+A network that reads ultrasound has to learn from thousands of images in which somebody has outlined the organs. A cone-beam CT (CBCT) of the same body shows
+those organs in 3D and has to be outlined only once. DeepUS-Sim connects the two: it finds the place of every recorded ultrasound image in the CBCT, and then
+simulates ultrasound from angles that were never recorded, each image with its organ label.
 
-<p align="center"><img src="docs/assets/pipeline.png" width="100%" alt="DeepUS-Sim: the real to sim to real loop"/></p>
+1. **Real &rarr; Sim: calibrate.** A robot sweeps an ultrasound probe over a phantom. The recorded images themselves decide how the probe sits on the arm, where the
+   phantom lies, and how late the images arrive.
+2. **Sim: render, and multiply.** At any pose of the probe, the CBCT is cut and turned into ultrasound: by a physics model, by a trained network, or by both together.
+   New views come from tilting the probe where it really touched.
+3. **Sim &rarr; Real: test.** On sweeps that no network has seen: do the images show the right anatomy, and do they help to find the liver in real ones?
 
-## Highlights
+<p align="center"><img src="docs/assets/pipeline.png" width="100%" alt="Six steps: collect a CBCT and robotic sweeps, calibrate one rig for all sweeps, render ultrasound, tilt the probe at real contact points, check the right image against a wrong one, use the images to train and test on real data"/></p>
 
-- **Pixel-aligned real-to-sim.** The probe fan is fitted from B-mode frames and the CBCT is sampled
-  *directly on the US pixel grid*, so CBCT, labels and the real frame line up by construction.
-- **Registration that respects the skin.** Every in-contact frame touched the skin, so the probe face
-  must lie on the CBCT body surface. Enforcing this removes a 10 cm error of the measured placement; one
-  bounded rigid LC2 correction per sweep removes the rest.
-- **Three renderers on one interface.** An interpretable *physics* B-mode model, a learned *CUT*
-  translator, and *physics-refined* (physics first, learned texture on top).
-- **Scale-up that stays valid.** New views come from tilting the probe at real contact points: new
-  anatomy is cut while the fan stays inside the CBCT and the probe orientation stays close to how it
-  was really held. Labels are projected from the CBCT for free.
-- **US-specific quality checks.** Depth attenuation, frame diversity and a real-vs-generated classifier
-  catch renderers that look plausible but are not real-like, including one that collapsed.
-- **Robot in the loop (optional).** A Franka FR3 with the real probe mesh can force-servo onto the
-  phantom in Genesis, keeping only poses that are reached and in contact.
+## Results
+
+<p align="center"><img src="docs/assets/results.png" width="100%" alt="Anatomy correlation of every renderer on five held-out sweeps, depth attenuation of the new views, and liver segmentation scores"/></p>
+
+<sub><b>(a)</b> Does a simulated image show the anatomy of the real image from the same pose? One dot for each of five held-out sweeps; open dots: compared with another image of the sweep. Grey: a
+reference and three controls. <b>(b)</b> How much signal is left deep in the body, for the new views and for real images. <b>(c)</b> Finding the liver in real images, five training runs each;
+grey lines: one fixed mask for every image.</sub>
+
+- **The simulated images show the right anatomy.** On 863 images from five sweeps that no network has seen, the best renderer, *physics-refined*, reaches a correlation of **0.54** with the real
+  image from the same pose. Showing the nearest image that was ever recorded, the obvious alternative, reaches 0.37. Two real images of the same place, less than 5 mm apart, reach 0.58.
+- **Calibration matters more than the network.** With a wrong calibration, the very same network (*CUT*) learns almost nothing of the anatomy: 0.06 instead of 0.39.
+- **Physics and learning complement each other.** Physics alone gets 0.35, the network alone 0.39, the network on top of the physics 0.54.
+- **They do not help to find the liver yet.** A segmentation network that learns from 80 real images reaches a Dice of 0.62 on real test images. With 216 simulated images added, it is 0.61: no difference.
+  Simulated images alone give 0.46, and one fixed mask for every image already gets 0.42.
+- **A classifier can still tell them from real ones**, without a mistake. The same classifier also tells one real sweep from another, though less surely (AUC 0.77).
+
+<details>
+<summary><b>All numbers</b></summary>
+
+**Anatomy.** Mean over the five held-out sweeps, with 95 % intervals (bootstrap over blocks of images and over sweeps).
+
+| | with its own real image | with another image of the sweep |
+|---|:---:|:---:|
+| nearest recorded image (nothing is simulated) | 0.37 &nbsp;[0.24, 0.46] | &minus;0.05 |
+| physics, if denser tissue were brighter | 0.04 &nbsp;[&minus;0.08, 0.11] | &minus;0.06 |
+| **physics** | 0.35 &nbsp;[0.26, 0.43] | &minus;0.05 |
+| CUT, trained without pairs | &minus;0.08 &nbsp;[&minus;0.17, 0.00] | 0.00 |
+| CUT, trained on the first calibration | 0.06 &nbsp;[0.00, 0.11] | &minus;0.02 |
+| **CUT** | 0.39 &nbsp;[0.31, 0.48] | &minus;0.09 |
+| **physics-refined** | **0.54** &nbsp;[0.46, 0.60] | &minus;0.11 |
+
+On the same images, physics-refined is ahead of the nearest recorded image by 0.17 [0.06, 0.29]; on one of the five sweeps the two are level.
+
+**Look of the 250 new views.**
+
+| | physics | CUT | physics-refined | real |
+|---|:---:|:---:|:---:|:---:|
+| signal deep in the body (confidence) | 0.15 | **0.21** | 0.17 | 0.22 |
+| variety from image to image | 0.049 | **0.070** | 0.062 | 0.071 |
+| far field brighter than in 95 % of the real images | 4 % | 10 % | 3 % | 5 % |
+| speckle: distance to the real statistics | 0.179 | 0.011 | **0.007** | 0.008 |
+| told from real by a classifier (AUC, SAM 2 features) | 1.00 | 1.00 | 1.00 | 0.77 |
+
+The last column compares real images with real images: two halves of one set for the speckle, other sweeps for the classifier.
+
+**Finding the liver** in 81 real test images. Mean and standard deviation of five training runs; NSD counts the border within 3 mm.
+
+| trained on | Dice | NSD |
+|---|:---:|:---:|
+| 80 real images | 0.619 &plusmn; 0.026 | 0.459 &plusmn; 0.033 |
+| 80 real + 216 CUT | 0.619 &plusmn; 0.019 | 0.455 &plusmn; 0.023 |
+| 80 real + 216 physics | 0.605 &plusmn; 0.015 | 0.437 &plusmn; 0.029 |
+| 80 real + 216 physics-refined | 0.615 &plusmn; 0.010 | 0.445 &plusmn; 0.021 |
+| 216 CUT alone | 0.401 &plusmn; 0.062 | 0.297 &plusmn; 0.029 |
+| 216 physics alone | 0.413 &plusmn; 0.033 | 0.222 &plusmn; 0.018 |
+| 216 physics-refined alone | 0.457 &plusmn; 0.015 | 0.294 &plusmn; 0.013 |
+| one fixed mask for every image | 0.423 | 0.237 |
+
+</details>
+
+> **Corrected in December 2026.** The first version of this repository placed the recorded images wrongly in the CBCT: the length of the robot's hand was counted twice (10 cm), left and right were
+> swapped, and the half second that an image needs to reach the computer was missing. A similarity search on every sweep then hid the error instead of showing it, and the automatic label of the
+> liver was not the liver. The calibration, the label, the training pairs, all networks and all numbers on this page are new. The old geometry stays in the repository as a control.
 
 ## How it works
 
-### 1 &nbsp; Real &rarr; Sim: register every frame to the CBCT
+### 1 &nbsp; Real &rarr; Sim: every image gets its place in the CBCT
 
-Phantom study: one abdominal CBCT (0.81 mm), 15 robotic sweeps (6 309 frames), a Franka FR3 with a
-convex probe.
+The data: one abdominal phantom, its CBCT (0.81 mm voxels), and 15 sweeps of a Franka FR3 with a convex probe, 6,309 images. The robot knows where its hand is at every moment. It does not know
+how the probe sits in the hand, nor how late the images arrive, and a ruler finds the phantom only to a few millimetres. These are 13 numbers, and they hold for all sweeps:
 
-<p align="center"><img src="docs/assets/overview.png" width="100%" alt="Registered frames through the simulator"/></p>
+```
+p_cbct  =  T_cbct←world  ·  T_world←hand(t − delay)  ·  T_hand←probe  ·  T_probe←pixel  ·  p_pixel
+             phantom            recorded by the robot          mount           fitted fan
+             6 numbers           1 number: the delay         6 numbers
+```
 
-<sub>Two registered frames: (a) real B-mode; (b) CBCT sampled on the US grid at the registered pose; (c) the
-liver label projected from the CBCT; (d)&ndash;(e) simulated US; (f) the same contact point with the probe
-tilted, a view that was never recorded.</sub>
+The images decide. Vessels, gallbladder and stomach stand out from the tissue around them in the CBCT, and in ultrasound they are dark. The search
+([`calib/joint.py`](src/deepussim/calib/joint.py)) looks for the 13 numbers with which both lie in the same places, in all sweeps at once. It is a cross-entropy search: draw guesses, keep the
+best, draw new ones around them. It starts from every turn about the beam, because a mirrored image still looks like ultrasound: only the anatomy can tell.
 
-| Stage | Result |
-|---|---|
-| US fan fit | radius 64.7 mm, FOV 57.1&deg;, depth 93.2 mm |
-| Skin seat | the measured placement put the in-contact probe faces **101 mm inside the body** (IQR 98.5-104 mm, 557 frames); one translation along the beam puts them on the skin |
-| LC2 registration (150 frames, 10 per sweep) | LC2 0.254 &rarr; **0.314** (0.127 &rarr; 0.225 without the skin seat); median correction 6.3 mm / 6.5&deg;; probe faces 1 mm from the skin (median) |
+<p align="center"><img src="docs/assets/overview.png" width="100%" alt="Two real images from held-out sweeps, the calibrated CBCT cut, the liver label, and the images of the three renderers"/></p>
+
+<sub>Two images from held-out sweeps: (a) the real one; (b) the CBCT, cut at the calibrated pose; (c) the liver label from the CBCT, drawn on the real image; (d)&ndash;(f) the three renderers;
+(g) the same contact point with the probe tilted, a view that was never recorded.</sub>
+
+Three checks. The score that the search maximises knows none of them:
+
+| | as measured by hand | first version of this repository | **calibrated** |
+|---|:---:|:---:|:---:|
+| **Skin.** The probe touched the phantom. How deep in the body does its face lie? | 100.5 mm | 1.0 mm | **0.5 mm** |
+| **LC2**, a similarity of ultrasound and CT (Wein et al.) | 0.11 | 0.23 | **0.27** |
+| **Unseen sweeps.** The search uses ten sweeps. Its score on them / on the five others | | | **0.33 / 0.39** |
+
+The second column is a warning. Skin and LC2 look fine there, although every image was mirrored. The score of the search tells the two apart (0.08 and 0.35), and so does a look at the images.
+One wrong number is enough to lose it: without the delay the score falls to 0.24, with a mount that is 10 mm too long to 0.01.
 
 ### 2 &nbsp; Sim: from CBCT to ultrasound
 
-A CBCT measures X-ray attenuation, not acoustic impedance, so no CBCT slice *is* an ultrasound image.
-Unlike a diagnostic CT, its intensities are not calibrated Hounsfield units, so nothing here assumes HU:
-every slice is percentile-normalised, and the skin threshold lies midway between air and tissue.
-DeepUS-Sim converts the CBCT plane under the probe in three ways:
+A CBCT shows how much a tissue absorbs X-rays, not how it echoes. There are three ways across:
 
-<p align="center"><img src="docs/assets/renderers.png" width="100%" alt="Three ways from CBCT to ultrasound"/></p>
+<p align="center"><img src="docs/assets/renderers.png" width="100%" alt="The six steps of the physics model, the CUT network fed with the CBCT cut, and the same network fed with the physics image, next to the real image"/></p>
 
-- **physics** treats CBCT intensity as an impedance proxy and walks down every scan line: reflection
-  at interfaces, diffuse backscatter, round-trip attenuation with gain compensation, shadowing behind
-  strong reflectors, multiplicative speckle and log compression. No training; every step is visible.
-- **CUT** learns the CBCT-to-US mapping from the 150 registered frames (contrastive unpaired translation
-  with a weak L1 to the registered real frame).
-- **physics-refined** feeds the physics B-mode to the same generator, which then only has to add
-  texture.
+- **physics** follows the sound down every scan line: reflection at interfaces, echo of the tissue, absorption, shadow, speckle, log compression. How strongly a tissue echoes cannot be read off a CBCT.
+  The usual guess, denser tissue echoes more, is wrong here: the vessels of the phantom are denser *or* less dense than what surrounds them, and always dark. With calibrated images it can be
+  measured instead ([`measure_echoes.py`](scripts/measure_echoes.py)). That alone lifts the anatomy score from 0.04 to 0.35.
+- **CUT**, [contrastive unpaired translation](https://github.com/taesungp/contrastive-unpaired-translation), learns to turn the CBCT cut into ultrasound. Here it gets pairs: 1,821 real images from
+  ten sweeps, each with the cut at its pose, and an L1 loss between the two images.
+- **physics-refined** gives the physics image to the same network, which then only has to add what the physics misses.
 
-### 3 &nbsp; Sim: scale up by tilting the probe
+### 3 &nbsp; Sim: new views, by tilting the probe
 
-In the simulator any plane through the CBCT can be cut, but a cut is only useful data if three things
-hold: the fan stays **inside the CBCT** (it covers a small volume that the real sweeps already
-traversed), the probe could **physically be there** (on the skin, reachable), and the view stays
-**close to how the probe was really held** (the renderers learned from those poses). Moving the probe
-to new places breaks the first; tilting it at a real contact point keeps all three and still cuts new
-anatomy.
+Any plane of the CBCT can be cut, but the cut is only useful if a probe could really have been there. So the simulator stays at the recorded contact points and tilts the probe.
 
-<p align="center"><img src="docs/assets/scaleup.png" width="100%" alt="Scaling up by tilting the probe at real contact points"/></p>
+<p align="center"><img src="docs/assets/scaleup.png" width="100%" alt="A real image, six tilted planes through its contact point in the CBCT, and four simulated views with their liver labels"/></p>
 
-Each of the 15 sweeps is resampled to 16 poses and tilted by &plusmn;8, 16 and 24&deg; across the probe and
-0 / &plusmn;12&deg; along it: 4 320 candidate views. Views whose fan is less than 90 % inside the CBCT are
-dropped (3 788 remain), and the 16 sweeps with the newest beam directions are kept: **236 views, 26.5&deg;
-from the nearest real beam on average, with half of the image content new** (1 - NCC = 0.53). Every
-view is rendered and labelled automatically; the denser the tilt grid, the more views.
+Sixteen poses of each of the ten training sweeps are tilted by 8, 16 and 24&deg; to either side, and by 12&deg; forwards and backwards: 2,880 views, of which 2,545 lie at least 90 % inside the CBCT.
+The 16 tilted sweeps with the newest angles are kept: 250 views, on average 23&deg; from the nearest recorded one. The label comes for free: the liver is outlined once in the CBCT, and cut at the
+same pose.
 
-### 4 &nbsp; Sim &rarr; Real: is the generated data useful on real data?
+With `--sim`, a Franka FR3 in [Genesis](https://github.com/Genesis-Embodied-AI/Genesis) drives to every pose and presses with 5 N. Only poses that it reaches, in contact, are kept.
 
-<p align="center"><img src="docs/assets/results.png" width="100%" alt="Renderer fidelity, depth attenuation and segmentation"/></p>
+### 4 &nbsp; Sim &rarr; Real: two tests
 
-<sub><b>(a)</b> Paired against unpaired CUT on the 150 registered frames (the frames both were trained on);
-per metric the longer bar is scaled to 1. <b>(b)</b> Deep-field confidence of the 236 generated views
-against 150 real frames: real US darkens with depth and varies widely, every renderer is too bright and too
-uniform in the far field. <b>(c)</b> Liver segmentation on real test frames, trained on 80 real frames alone or
-with the 236 generated ones; one marker per seed, bars at the mean, grey band: real-only Dice range.</sub>
+**Is it the right anatomy?** All images of a sweep look alike: bright near the skin, dark far below. Even an image from the wrong place correlates at 0.7 with the real one. So the mean image of the sweep is
+taken out first, and only what changes along the sweep is compared: the organs that come and go. An image from the wrong place then scores about 0, and a renderer that draws dark vessels bright
+scores below 0 ([`eval/anatomy.py`](src/deepussim/eval/anatomy.py)).
 
-| | CUT | physics | physics-refined |
-|---|:---:|:---:|:---:|
-| deep-field confidence, AUC vs real (0.5 = indistinguishable) | 0.65 | **0.59** | 0.77 |
-| frame diversity (real US: 0.074) | **0.064** | 0.039 | 0.009, collapsed |
-| far-field bright band, share of generated views | 94 % | **0 %** | **0 %** |
-| real-vs-generated classifier on SAM2 features (C2ST AUC) | 1.00 | 1.00 | 1.00 |
-| segmentation Dice / NSD@3 mm, real + generated | 0.458 / 0.346 | 0.446 / 0.355 | 0.452 / 0.340 |
-
-Real frames alone reach Dice 0.460 &plusmn; 0.008 and NSD@3 mm 0.333 &plusmn; 0.022 (3 seeds).
-
-**What this says.**
-
-- **Geometry is the solid part.** Pixel-aligned slices, free labels and tilted views all hold up.
-- **Appearance is the bottleneck.** No renderer passes as real: a linear probe on SAM2 features separates
-  every one from real US perfectly.
-  - The learned CUT comes closest to the real speckle and texture statistics, but does not learn the
-    depth attenuation: 94 % of its generated views keep a bright far field.
-  - The physics model gets the attenuation right but not the texture.
-  - The physics-refined hybrid collapses to near-identical frames; only the diversity check shows it.
-- **So generated data does not move segmentation yet.** Adding 236 generated frames to 80 real ones changes
-  Dice and NSD by less than the seed spread (&plusmn; 0.02), for every renderer. A renderer that passes the
-  depth and diversity checks is the step that should change this.
+**Does it help?** A small network on top of a frozen [SAM 2](https://github.com/facebookresearch/sam2) encoder learns to find the liver, from 80 real images alone or with 216 simulated ones added. It is
+tested on real images of the five held-out sweeps.
 
 <details>
 <summary><b>Protocol and caveats</b></summary>
 
-- **Downstream model.** Binary liver segmentation: a frozen SAM2 (Hiera-S) encoder and a small trained
-  convolutional head (BCE + soft Dice, 60 epochs), so the result reflects the data rather than model
-  capacity. Training: 40 liver-positive and 40 negative real frames from 10 sweeps, plus the 236
-  generated frames. Test: 290 real frames from 5 held-out sweeps (2, 5, 6, 11, 14). NSD@3 mm is the
-  primary score because the reference labels are projected from the CBCT through the registration, not
-  drawn by hand.
-- **Checkpoint selection** uses Dice on the test frames, the same rule for every arm: the comparison is
-  fair, the absolute numbers are optimistic.
-- **One phantom.** All splits image the same anatomy. The CUT renderers are trained on registered frames
-  of all 15 sweeps, and the generated views tilt poses of 9 sweeps, two of them test sweeps. Both favour
-  the generated arms, which still do not improve on real-only training.
-- **Renderer fidelity (a) is in-sample**: there are no held-out registered pairs. Realism (b) and the table
-  are measured on the generated views, which no renderer was trained on.
+- **Splits.** Sweeps 2, 5, 6, 11 and 14 are held out from everything that learns: the renderers, the measured echoes, the tilted views and the segmentation. The calibration that is used comes from all 15
+  sweeps; the one from ten sweeps alone differs from it by 0.6 mm in the image (median, 1.7 mm at most).
+- **Segmentation.** 40 real training images with the liver and 40 without, drawn anew for each of five runs; 216 of the 250 new views pass the same rules as the real images. Every head trains for 800
+  steps, and the moment to stop is chosen on two training sweeps set aside, never on the test images.
+- **The label** is an outline in the CBCT, grown from hand-placed seeds and checked against the real images, not drawn by a clinician. NSD at 3 mm is the fairer score for a label that is projected.
+- **Every renderer was trained once.** The intervals cover images and sweeps, not repeated trainings.
+- **One phantom.** All sweeps show the same anatomy. Nothing here says how the renderers do on another body.
+
 </details>
 
 ## Installation
@@ -169,141 +184,140 @@ Real frames alone reach Dice 0.460 &plusmn; 0.008 and NSD@3 mm 0.333 &plusmn; 0.
 ```bash
 git clone https://github.com/JerryPlain/DeepUS-Sim.git && cd DeepUS-Sim
 conda create -n deepussim python=3.11 -y && conda activate deepussim
-pip install -e ".[torch,dev]"          # core + learned renderers + tests
+pip install -e ".[torch,dev]"          # core, calibration, learned renderers, tests
 pip install -e ".[sim]"                # optional: Genesis physics (GPU, or CPU via Mesa EGL)
-pip install -e ".[rosbag]"             # optional: read ROS1 bags without ROS
+pip install -e ".[rosbag]"             # optional: read ROS 1 bags without ROS
 pip install "git+https://github.com/facebookresearch/sam2.git"   # optional: segmentation benchmark
+pytest                                 # 60 tests on synthetic data, half a minute on a CPU
 ```
 
-The geometric core (reslicing, LC2, physics renderer, evaluation) needs only NumPy / SciPy /
-SimpleITK and runs on a CPU. For clusters, [`apptainer/`](apptainer) packages the GPU stack
-(Genesis + PyTorch + CUDA); `python scripts/check_sim.py` checks that the physics scene runs.
-
-### Tests
-
-```bash
-pytest                                  # 40 tests, synthetic data only, < 1 min on a CPU
-```
+Cutting the CBCT, the physics renderer and the evaluation need only NumPy, SciPy and SimpleITK. For clusters, [`apptainer/`](apptainer) packages the GPU stack
+(Genesis, PyTorch, CUDA), and [`slurm/`](slurm) has job templates. `python scripts/check_sim.py` checks that the physics scene runs.
 
 ## Data
 
-Data is not part of the repository. The scripts expect:
+The recordings are not part of the repository. What to record with your own robot, and what cannot be recovered afterwards, is in [`docs/collecting_data.md`](docs/collecting_data.md).
+The scripts expect:
 
 ```
 data/
 ├── cbct/
-│   ├── CBCT.mhd (+ .raw)        CBCT intensity volume (DICOM-LPS mm)
-│   ├── labels.nrrd              TotalSegmentator labels on the same grid (liver = 2)
-│   ├── labels_colortable.csv    label id -> organ name
-│   └── phantom_surface.stl      phantom surface (mm, CBCT frame) -- only for --sim
-├── rosbags/scan*.bag            robotic sweeps (ROS1): /frame_grabber/us_img, /fr3/state/current_pose
-└── sequences/scan*.npz          produced by scripts/extract_rosbags.py
+│   ├── CBCT.mhd (+ .raw)        CBCT volume (DICOM-LPS mm)
+│   ├── phantom_surface.stl      surface of the phantom (mm, CBCT frame), for the simulated robot
+│   └── liver.nrrd               the organ label, made by scripts/outline_organ.py
+├── rosbags/scan*.bag            robotic sweeps (ROS 1): /frame_grabber/us_img, /fr3/state/current_pose
+└── sequences/scan*.npz          made by scripts/extract_rosbags.py
 ```
 
-The rig calibration (hand-eye, phantom placement, US pixel spacing) lives in
-[`src/deepussim/calib/rig.py`](src/deepussim/calib/rig.py); the fitted probe fan in
-[`configs/us_fan.json`](configs/us_fan.json). To use your own rig, replace those two -- see
-[`docs/collecting_data.md`](docs/collecting_data.md) for what to record.
+The calibrated rig lives in [`src/deepussim/calib/rig.py`](src/deepussim/calib/rig.py), the fitted fan of the probe in [`configs/us_fan.json`](configs/us_fan.json), and the measured echoes in
+[`src/deepussim/render/physics.py`](src/deepussim/render/physics.py). For another rig, these three change.
 
 ## Pipeline
 
-Every step is a script with `--help`; defaults follow the layout above.
+Every step is a script with `--help`; the defaults follow the layout above.
 
 ```bash
-# 1  Real-to-Sim: calibrate and register --------------------------------------------------
-python scripts/extract_rosbags.py data/rosbags/scan*.bag       # bags -> pose-synced sequences
-python scripts/fit_us_fan.py --sequence data/sequences/scan1.npz # -> configs/us_fan.json
-python scripts/seat_on_skin.py                                  # checks / re-measures SKIN_SEAT_MM
-python scripts/register_lc2.py                                  # -> data/lc2/scan*.npz
-python scripts/build_pairs.py                                   # -> data/pairs/pairs.npz (CBCT <-> US)
-python scripts/build_pairs.py --source physics --out data/pairs_physics/pairs.npz
+# 1  Real to Sim: where does every image lie in the CBCT? ------------------------------------------------
+python scripts/extract_rosbags.py data/rosbags/scan*.bag     # bags -> data/sequences/
+python scripts/fit_us_fan.py                                 # -> configs/us_fan.json
+python scripts/calibrate_rig.py                              # the 13 numbers -> data/calibration/rig.json  (5 min, GPU)
+python scripts/calibrate_rig.py --hold-out scan2 scan5 scan6 scan11 scan14 \
+                                --out data/calibration/rig_fit_on_10.json        # the check on unseen sweeps
+python scripts/check_calibration.py                          # skin, LC2, structure -> figures/calibration_check.json
+python scripts/outline_organ.py                              # seeds -> data/cbct/liver.nrrd
+python scripts/build_pairs.py                                # -> data/pairs/cbct  (2,684 pairs)
+python scripts/measure_echoes.py                             # -> data/calibration/echo.json
+python scripts/build_pairs.py --source physics               # -> data/pairs/physics
 
-# 2  Renderers (GPU) ------------------------------------------------------------------------
-python scripts/train_renderer.py --out runs/cut_paired                          # paired CUT
-python scripts/train_renderer.py --lambda-pair 0 --out runs/cut_unpaired        # unpaired CUT
-python scripts/train_renderer.py --pairs data/pairs_physics/pairs.npz --out runs/cut_physics_refined
-python scripts/eval_renderer.py --ckpt paired=runs/cut_paired/generator.pt \
-                                --ckpt unpaired=runs/cut_unpaired/generator.pt
+# 2  Renderers (about 2.5 h each on an A40) ----------------------------------------------------------------
+python scripts/train_renderer.py --out runs/cut
+python scripts/train_renderer.py --pairs data/pairs/physics --out runs/physics_refined
+python scripts/eval_renderer.py --ckpt "CUT=runs/cut/generator.pt" \
+                                --ckpt "physics-refined=runs/physics_refined/generator.pt@data/pairs/physics"
 
-# 3  Sim-to-Scale: novel views, labels, physics --------------------------------------------
-python scripts/generate_trajectories.py                         # -> data/trajectories/tilt.npz
-python scripts/render_poses.py --renderer physics-refined --ckpt runs/cut_physics_refined/generator.pt
-python scripts/eval_novel_views.py --rendered data/rendered/physics-refined/rendered_us.npz
-python scripts/generate_dataset.py --renderer physics --out data/dataset/physics       # CPU
+# 3  Sim: new views with labels ------------------------------------------------------------------------------
+python scripts/generate_trajectories.py                      # -> data/trajectories/tilt.npz
+python scripts/generate_dataset.py --renderer physics-refined --ckpt runs/physics_refined/generator.pt \
+                                   --out data/dataset/refined                     # images, poses, masks
 python scripts/generate_dataset.py --renderer physics --sim --mesh data/cbct/phantom_surface.stl \
-                                   --out data/dataset/physics_sim                       # GPU, + force
+                                   --out data/dataset/physics_sim                 # + contact force
 
-# 4  Does the generated data help? ------------------------------------------------------------
-python scripts/eval_physics_realism.py --gen cut=data/rendered/cut/rendered_us.npz \
-                                       --gen physics=data/rendered/physics/rendered_us.npz
+# 4  Sim to Real: does it help? --------------------------------------------------------------------------------
+python scripts/render_poses.py --renderer cut --ckpt runs/cut/generator.pt        # -> data/rendered/cut/
 python scripts/build_liver_dataset.py real
 python scripts/build_liver_dataset.py generated --rendered data/rendered/cut/rendered_us.npz --name gen_cut
-python scripts/train_segmentation.py --sam2-ckpt sam2.1_hiera_small.pt --gen-split gen_cut --out runs/seg/B_cut_s0
-python scripts/eval_c2st.py --sam2-ckpt sam2.1_hiera_small.pt --gen data/rendered/cut/rendered_us.npz
+python scripts/train_segmentation.py --sam2-ckpt sam2.1_hiera_small.pt --arms A gen_cut             # A: real images only
 ```
 
-GPU jobs have SLURM templates in [`slurm/`](slurm). The figures in this README are produced by
-`scripts/plot_pipeline.py`, `plot_overview.py`, `plot_renderers.py`, `plot_scaleup.py` and
-`plot_results.py` (vector PDF + PNG, LaTeX typography), the animations by
-`scripts/render_scan_animation.py` and `scripts/render_trailer.py` (Genesis renders offscreen, also on
-a CPU; a GPU adds shadows):
+<details>
+<summary><b>The two controls, the other renderers, the realism checks, and the figures</b></summary>
 
 ```bash
+# controls: without pairs, and with the first calibration of this repository
+python scripts/train_renderer.py --lambda-pair 0 --out runs/cut_unpaired
+python scripts/build_pairs.py --rig configs/rig_superseded.json --frames-of data/pairs/cbct --out data/pairs/superseded
+python scripts/train_renderer.py --pairs data/pairs/superseded --out runs/cut_superseded
+python scripts/eval_renderer.py --ckpt "CUT=runs/cut/generator.pt" --ckpt "CUT, unpaired=runs/cut_unpaired/generator.pt" \
+    --ckpt "CUT, old calibration=runs/cut_superseded/generator.pt@data/pairs/superseded" \
+    --ckpt "physics-refined=runs/physics_refined/generator.pt@data/pairs/physics"
+
+# the other two renderers in the segmentation benchmark, on the same views and masks
+python scripts/render_poses.py --renderer physics
+python scripts/render_poses.py --renderer physics-refined --ckpt runs/physics_refined/generator.pt
+python scripts/build_liver_dataset.py generated --rendered data/rendered/physics/rendered_us.npz \
+                                      --name gen_phys --reuse-masks data/liver_seg/gen_cut
+python scripts/build_liver_dataset.py generated --rendered data/rendered/physics-refined/rendered_us.npz \
+                                      --name gen_physref --reuse-masks data/liver_seg/gen_cut
+python scripts/train_segmentation.py --sam2-ckpt sam2.1_hiera_small.pt --arms gen_phys gen_physref
+python scripts/train_segmentation.py --sam2-ckpt sam2.1_hiera_small.pt --arms gen_cut gen_phys gen_physref --no-real
+
+# realism of the new views
+GEN="--gen cut=data/rendered/cut/rendered_us.npz --gen physics=data/rendered/physics/rendered_us.npz --gen physics-refined=data/rendered/physics-refined/rendered_us.npz"
+python scripts/eval_physics_realism.py $GEN
+python scripts/eval_c2st.py --sam2-ckpt sam2.1_hiera_small.pt $GEN
+python scripts/eval_novel_views.py --rendered data/rendered/physics-refined/rendered_us.npz --out figures/novel_eval/physics-refined
+
+# figures and animations of this page (vector PDF and PNG)
+python scripts/plot_pipeline.py --cut runs/cut/generator.pt
+python scripts/plot_overview.py --cut runs/cut/generator.pt
+python scripts/plot_renderers.py --cut runs/cut/generator.pt
+python scripts/plot_scaleup.py
+python scripts/plot_results.py
 python scripts/render_trailer.py --mesh data/cbct/phantom_surface.stl --real-video robot.mov \
-    --cut runs/cut_paired/generator.pt --fps 60 --out docs/assets/trailer          # --scale 2: 4K
+    --ckpt runs/physics_refined/generator.pt --fps 60 --out docs/assets/trailer          # --scale 2: 4K
 ```
+
+</details>
 
 ## Technical details
 
 <details>
-<summary><b>Geometric chain</b></summary>
+<summary><b>The rig, in numbers</b></summary>
 
-A US pixel reaches the CBCT voxel it images through
+The recorded pose is that of the Franka *hand*, which already lies 103.4 mm in front of the flange and is turned by &minus;45&deg;. From there, the face of the probe lies 81.2 mm further along the beam and
+&minus;3.6 / 8.0 mm to the side, turned by 133.0&deg; about the beam and tilted by &minus;3.5 and &minus;0.9&deg;. The phantom lies where it was measured, moved by 5.7, 1.1 and 3.4 mm and turned by less than
+1.6&deg;. The images are stamped 0.50 s after they were taken. The fan has a radius of 64.7 mm, an opening of 57.1&deg; and a depth of 93.2 mm.
 
-```
-p_cbct = T_cbct<-world · T_world<-ee(t) · T_ee<-probe · T_probe<-pixel · p_pixel
-         placement       robot FK         hand-eye      fitted fan
-```
-
-`T_a<-b` maps points from frame *b* to frame *a*. Only the hand-eye (probe mount: Rz(-45°),
-183 mm stand-off) and the placement are calibrated constants. The placement combines the measured
-phantom pose, a belly-up lie-down Rx(90°)·Rz(180°), and a *skin seat*: without it every
-in-contact probe face lands ~10 cm inside the body, so one translation along the beam moves the
-faces onto the CBCT skin, where the real probe was. The fan maps display pixels to probe
-millimetres with a pure scale-and-shift, `x = (col - apex_x)·s`, `z = (row - apex_y)·s - r0`.
-</details>
-
-<details>
-<summary><b>LC2 registration</b></summary>
-
-LC2 (Wein et al.) explains each local US patch as `a·CBCT + b·|∇CBCT| + c` and reports the
-variance-weighted share of US variance explained. Starting from the calibrated poses, a bounded
-Powell search (±15 mm, ±15°) finds one rigid correction per sweep that maximises the mean LC2 of
-10 frames. Fan coverage is reported alongside LC2: on a low-texture phantom, LC2 can be "gamed" by
-grazing the surface, which shows up as falling coverage. The per-sweep correction then applies to
-every frame of the sweep.
+LC2 is only a check here. Fine-tuning every sweep by LC2 raises LC2 further, but pulls the image off the anatomy: the structure score falls in 15 of 15 sweeps.
 </details>
 
 <details>
 <summary><b>Renderers</b></summary>
 
-* **physics** -- along each scan line: interface reflection + diffuse backscatter, round-trip
-  attenuation with TGC, cumulative-transmission shadowing, log-normal speckle, log compression.
-* **CUT** -- ResNet generator with PatchGAN + PatchNCE losses (contrastive unpaired translation);
-  the *paired* variant adds a weak L1 (λ = 0.05) to the LC2-registered frame.
-* **physics-refined** -- the same CUT generator trained with the physics render as input, so it
-  only has to add texture to correct depth physics.
+- **physics.** Interface reflection from the impedance step, tissue echo from the measured curve, 0.5 dB/cm/MHz absorption at 5 MHz both ways with a 2.85 dB/cm gain, shadow from the transmission
+  that is left, loss under an air gap, speckle as the interference of many small scatterers with the grain of the real images, 50 dB log compression.
+- **CUT.** ResNet generator, PatchGAN discriminator and PatchNCE loss, plus an L1 loss (weight 10) to the real image at the same pose, both blurred: the anatomy has to agree, the speckle cannot.
+  12,000 steps, batches of two; the last weights are used.
+- **physics-refined.** The same network and training, with the physics image as input.
+- All of them get the CBCT in one fixed grey window. A CBCT is not calibrated in Hounsfield units, but one grey value has to mean the same tissue everywhere.
 </details>
 
 <details>
-<summary><b>Novel views and free labels</b></summary>
+<summary><b>Labels</b></summary>
 
-The CBCT covers a small volume that the real sweeps already traversed, so translating the probe to
-new places pushes the fan out of the volume. Rocking the probe (±8-24° lateral, ±12° elevation)
-around real contact points instead cuts new anatomy at the same spot. Each candidate is clipped to
-≥ 90 % fan coverage and sweeps are ranked by orientation novelty. Labels are sampled from the
-label volume at the same pose and cropped where the random-walk confidence map (Karamalis et al.)
-is below 0.05, i.e. where the US shows nothing reliable.
+Networks for organ outlines are trained on patients. On this phantom, TotalSegmentator called the left half of the liver "heart", and gave the name "liver" to three litres of gel, kidney and spine. So the liver is
+grown from a few hand-placed seeds with a random walker ([`outline_organ.py`](scripts/outline_organ.py)). It is cut at the pose of every image and dropped where the ultrasound shows nothing
+reliable, by the confidence map of Karamalis et al.
 </details>
 
 ## Repository structure
@@ -311,46 +325,41 @@ is below 0.05, i.e. where the US shows nothing reliable.
 ```
 DeepUS-Sim/
 ├── src/deepussim/
-│   ├── geometry.py        SE(3), rotations, quaternions
-│   ├── data/              volumes, recorded sequences, rosbag extraction, dataset records
-│   ├── calib/             rig chain (rig.py) and the fitted US fan (fan.py)
-│   ├── reslice.py         CBCT / labels -> polar grid or US display grid
-│   ├── lc2.py             LC2 metric and pose refinement
-│   ├── trajectory.py      novel views by probe tilt, keyframe sampling
-│   ├── render/            physics B-mode, CUT networks and losses, generator inference
-│   ├── labels.py          projected organ masks with confidence cropping
-│   ├── eval/              realism, deep-field confidence, segmentation metrics
-│   ├── sim/               Genesis scene: FR3 + probe + phantom (+ vendored FR3 model)
-│   ├── scaleup.py         aligned (image, pose, mask, force) dataset writer
-│   ├── downstream/        SAM2 liver-segmentation benchmark
-│   └── viz/               paper figure style
-├── scripts/               one script per pipeline step (see above)
-├── configs/us_fan.json    fitted probe fan
-├── slurm/  apptainer/     cluster job templates, GPU container
-└── tests/                 unit tests on synthetic data
+│   ├── geometry.py        rigid transforms, rotations, quaternions
+│   ├── data/              volumes, recorded sweeps, reading ROS bags, dataset records
+│   ├── calib/             the search for the 13 numbers (joint.py), the calibrated rig, the fan, skin and echoes
+│   ├── reslice.py         cuts of the CBCT and of its labels on the grid of the ultrasound image
+│   ├── lc2.py             the LC2 similarity
+│   ├── render/            physics model, CUT network and its losses
+│   ├── trajectory.py      new views by tilting the probe
+│   ├── labels.py          organ masks on the ultrasound
+│   ├── eval/              anatomy, realism, confidence maps, segmentation scores
+│   ├── sim/               Genesis scene with robot, probe and phantom
+│   ├── scaleup.py         writes images, poses, masks and forces as one dataset
+│   ├── downstream/        liver segmentation on SAM 2 features
+│   └── viz/               figures and image display
+├── scripts/               one script per step, see above
+├── configs/               fan, liver seeds, the first calibration as a control
+├── slurm/  apptainer/     job templates and container for clusters
+└── tests/                 60 tests on synthetic data
 ```
 
 ## Limitations
 
-* One phantom and one CBCT: the simulator is calibrated for this anatomy and probe only.
-* The real probe pressed straight down in every sweep, so tilted views extrapolate in orientation;
-  tilt-specific appearance has not been validated against tilted real US.
-* Reslicing is rigid (no tissue deformation under probe pressure); the physics renderer fills the
-  air left under the curved probe face with coupling medium instead.
-* The skin seat is one translation for the whole session; per-sweep differences are left to LC2.
-* LC2 saturates before millimetre accuracy on the low-texture phantom.
-* The CUT renderer does not reproduce depth attenuation: 94 % of its novel views keep a bright far
-  field. The physics-refined renderer collapses to near-identical frames.
+- One phantom, one probe, five test sweeps.
+- The physics model casts hardly any shadow behind bone. The gallbladder comes out bright: in the CBCT, its fluid has the grey value of the gel around the organs.
+- Phantom and probe are rigid. Real tissue gives way under the probe and moves with every breath.
+- The recordings hold no contact force; the 5 N of the simulated robot are an assumption.
+- Tilted views are 23&deg; away from the nearest real one on average. How well their look fits has not been tested against real tilted images.
 
 ## Acknowledgements
 
 The FR3 model is from [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie)
 (Apache-2.0, see [`src/deepussim/sim/assets/franka_fr3/LICENSE`](src/deepussim/sim/assets/franka_fr3/LICENSE)).
 DeepUS-Sim builds on [Genesis](https://github.com/Genesis-Embodied-AI/Genesis),
-[CUT](https://github.com/taesungp/contrastive-unpaired-translation),
-[SAM 2](https://github.com/facebookresearch/sam2) and
-[TotalSegmentator](https://github.com/wasserth/TotalSegmentator), and on the LC2 metric
-(Wein et al., MICCAI 2008 / 2013) and US confidence maps (Karamalis et al., MedIA 2012).
+[CUT](https://github.com/taesungp/contrastive-unpaired-translation) and
+[SAM 2](https://github.com/facebookresearch/sam2), on the LC2 similarity
+(Wein et al., MICCAI 2008 and 2013) and on ultrasound confidence maps (Karamalis et al., Medical Image Analysis 2012).
 
 ## Contributing
 
