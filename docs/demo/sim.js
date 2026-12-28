@@ -4,17 +4,38 @@
 // scanner's display grid (configs/us_fan.json), at half resolution, so they
 // line up pixel for pixel with the recorded frames.
 
+// measured on paired frames of our phantom, the same numbers as in physics.py (tests/test_web_demo.py)
+// CBCT grey value -> echo in dB, 0 for the brightest tissue
+export const ECHO_DB = [
+  [0.15, 0.3, 0.36, 0.42, 0.48, 0.53, 0.58, 0.63, 0.68, 0.75, 0.9],
+  [-8.4, -5.8, -2.4, 0.0, -0.1, -1.9, -3.2, -5.2, -6.6, -7.5, -8.7]
+];
+// air gap between probe face and skin (mm) -> loss in dB
+export const COUPLING_DB = [
+  [0.0, 2.0, 4.0, 6.0, 8.0, 11.0, 15.0, 25.0],
+  [0.0, -0.5, -1.6, -3.5, -5.1, -6.8, -8.2, -7.7]
+];
+// the brightest tissue at the probe face, relative to white
+export const GAIN_DB = -32.6;
+// the grain of the speckle (samples along the beam, scan lines), on the grid below
+const GRAIN = [1.7, 2.0];
+
 export const DEFAULT_PARAMS = {
   freq: 5.0, // MHz
   atten: 0.5, // dB / cm / MHz
-  tgc: 0.5, // dB / cm
-  reflect: 1.0,
-  scatter: 0.3,
+  tgc: 2.85, // dB / cm, the scanner's own compensation
+  reflect: 3.0, // echo of an interface relative to the tissue
   shadow: 1.0,
-  speckle: 0.5,
-  gain: 0.0, // dB
+  speckle: 1.9, // dB
+  gain: 0.0, // dB, on top of GAIN_DB
   range: 50.0, // dB
 };
+
+function interp(x, [xs, ys]) {
+  if (x <= xs[0]) return ys[0];
+  for (let i = 1; i < xs.length; i++) if (x <= xs[i]) return ys[i - 1] + ((ys[i] - ys[i - 1]) * (x - xs[i - 1])) / (xs[i] - xs[i - 1]);
+  return ys[ys.length - 1];
+}
 
 async function fetchBytes(url) {
   const res = await fetch(url);
@@ -86,8 +107,51 @@ function hash3(x, y, z) {
   return (h ^ (h >>> 15)) >>> 0;
 }
 
+// standard normal numbers to pick from by hash
+const NORMAL = (() => {
+  const out = new Float32Array(65536);
+  let seed = 1;
+  const next = () => {
+    seed = (Math.imul(seed, 0x41c64e6d) + 12345) >>> 0;
+    return ((seed >>> 8) + 0.5) / 16777216;
+  };
+  for (let i = 0; i < out.length; i++) out[i] = Math.sqrt(-2 * Math.log(next())) * Math.cos(2 * Math.PI * next());
+  return out;
+})();
+
+// a Gaussian blur over the rows and over the columns of a (rows, cols) array, wrapping around; `tmp` is overwritten
+function blur(img, tmp, rows, cols, [down, across]) {
+  const taps = (sigma) => {
+    const w = Array.from({ length: Math.ceil(2.6 * sigma) + 1 }, (_, i) => Math.exp(-0.5 * (i / sigma) ** 2));
+    const total = 2 * w.reduce((x, y) => x + y, 0) - w[0];
+    return w.map((x) => x / total);
+  };
+  const n = rows * cols;
+  const add = (src, dst, q0, q1, before, after, k) => {
+    for (let q = q0; q < q1; q++) dst[q] += k * (src[q + before] + src[q + after]);
+  };
+  const w = taps(down);
+  for (let q = 0; q < n; q++) tmp[q] = img[q] * w[0];
+  for (let i = 1; i < w.length; i++) {
+    const off = i * cols;
+    add(img, tmp, 0, off, n - off, off, w[i]);
+    add(img, tmp, off, n - off, -off, off, w[i]);
+    add(img, tmp, n - off, n, -off, off - n, w[i]);
+  }
+  const v = taps(across);
+  for (let q = 0; q < n; q++) img[q] = tmp[q] * v[0];
+  for (let i = 1; i < v.length; i++) {
+    for (let r = 0; r < n; r += cols) {
+      add(tmp, img, r, r + i, cols - i, i, v[i]);
+      add(tmp, img, r + i, r + cols - i, -i, i, v[i]);
+      add(tmp, img, r + cols - i, r + cols, -i, i - cols, v[i]);
+    }
+  }
+}
+
 export class Simulator {
-  constructor(volume, fan, { scale = 0.5, nLat = 256, nAx = 384 } = {}) {
+  // the samples along the beam are those of physics.py: the echo of an interface depends on their spacing
+  constructor(volume, fan, { scale = 0.5, nLat = 256, nAx = 512 } = {}) {
     this.vol = volume;
     const s = fan.spacing_mm;
     this.s = s;
@@ -106,7 +170,14 @@ export class Simulator {
     this.img = new Float32Array(n);
     this.inside = new Uint8Array(n);
     this.label = new Uint8Array(n);
-    this.noise = new Float32Array(n);
+    this.noise = new Float32Array(n); // the speckle pattern in dB, mean 0, spread 1
+    this.hash = new Uint32Array(n);
+    this.work = [new Float32Array(n), new Float32Array(n)];
+    this.tissue = new Uint8Array(n);
+    this.inner = new Uint8Array(n);
+    this.eroded = new Uint8Array(n);
+    this.loss = new Float32Array(nLat);
+    this.echo = Float32Array.from({ length: 2050 }, (_, i) => 10 ** (interp(i / 2048, ECHO_DB) / 20));
     this.stage = {};
     for (const k of ["reflection", "backscatter", "attenuation", "shadow", "envelope", "bmode"]) this.stage[k] = new Float32Array(n);
     this.sinT = new Float64Array(nLat);
@@ -146,9 +217,9 @@ export class Simulator {
     }
   }
 
-  // sample the CBCT (trilinear), the labels (nearest) and the speckle field along the fan
+  // sample the CBCT (trilinear) and the labels (nearest) along the fan
   sample(T) {
-    const { vol, nLat, nAx, r0, depth, ctPolar, inside, label, noise } = this;
+    const { vol, nLat, nAx, r0, depth, ctPolar, inside, label, hash } = this;
     const { ni, nj, nk, ct, labels, inv: M } = vol;
     const xa = [T[0], T[4], T[8]];
     const za = [T[2], T[6], T[10]];
@@ -188,106 +259,93 @@ export class Simulator {
           covered++;
           label[q] = labels[Math.round(vi) + ni * Math.round(vj) + nij * Math.round(vk)];
         }
-        // log-normal speckle on a 0.35 mm grid fixed in the CBCT, so it moves with the tissue
-        const h1 = hash3(Math.round(px / 0.35), Math.round(py / 0.35), Math.round(pz / 0.35));
-        const h2 = hash3(h1 & 0xffff, h1 >>> 16, 0x9e37);
-        const u1 = (h1 + 1) / 4294967297;
-        const u2 = h2 / 4294967296;
-        noise[q] = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+        // which small piece of tissue this is: its scatterers stay the same when the probe moves
+        hash[q] = hash3(Math.round(px / 0.35), Math.round(py / 0.35), Math.round(pz / 0.35));
       }
     }
     this.coverage = covered / (nLat * nAx);
+    this.speckle();
+  }
+
+  // physics.speckle: the power of filtered complex noise, compounded, in dB with mean 0 and spread 1
+  speckle() {
+    const { nLat, nAx, hash, noise, work } = this;
+    const n = nLat * nAx;
+    noise.fill(0);
+    for (let k = 0; k < 4; k++) {
+      for (let q = 0; q < n; q++) work[0][q] = NORMAL[(hash[q] + 16411 * k) & 65535];
+      blur(work[0], work[1], nAx, nLat, GRAIN);
+      for (let q = 0; q < n; q++) noise[q] += work[0][q] * work[0][q];
+    }
+    let sum = 0;
+    let sum2 = 0;
+    for (let q = 0; q < n; q++) {
+      const v = 10 * Math.log10(noise[q] + 1e-12);
+      noise[q] = v;
+      sum += v;
+      sum2 += v * v;
+    }
+    const mean = sum / n;
+    const spread = Math.sqrt(sum2 / n - mean * mean) + 1e-12;
+    for (let q = 0; q < n; q++) noise[q] = (noise[q] - mean) / spread;
   }
 
   // physics.bmode_stages, down every scan line (rows = depth, columns = scan lines)
   physics(p) {
-    const { nLat, nAx, ctPolar, img, stage, noise, depth } = this;
+    const { nLat, nAx, ctPolar, img, stage, noise, depth, tissue, inner, eroded, loss, echo } = this;
     const n = nLat * nAx;
+    const dz = depth / (nAx - 1); // mm
     img.set(ctPolar);
 
-    // couple_to_skin: fill the air under the curved probe face with the first tissue value
-    const hist = new Uint32Array(256);
-    for (let q = 0; q < n; q++) hist[Math.min(255, (img[q] * 255) | 0)]++;
-    let acc = 0;
-    let med = 0;
-    for (let b = 0; b < 256; b++) {
-      acc += hist[b];
-      if (acc >= n / 2) {
-        med = b / 255;
-        break;
+    // the air between the curved face and the skin (physics.gap_under_probe, couple_to_skin): the wider the gap, the
+    // darker the line; then it is filled with the tissue 3 mm under the skin, because a real probe presses in
+    for (let l = 0; l < nLat; l++) {
+      let first = 0;
+      while (first < nAx && !(img[first * nLat + l] > 0.25)) first++;
+      loss[l] = 10 ** (interp(first < nAx ? first * dz : Infinity, COUPLING_DB) / 20);
+      const start = Math.ceil((first * dz + 3) / dz);
+      if (first < nAx && start < nAx) {
+        const v = img[start * nLat + l];
+        for (let a = 0; a < start; a++) img[a * nLat + l] = v;
       }
     }
-    const thr = 0.5 * med;
-    for (let l = 0; l < nLat; l++) {
-      let first = -1;
+
+    // what is not tissue is air or outside the CBCT; the border of the tissue is no interface (binary erosion, twice)
+    for (let q = 0; q < n; q++) tissue[q] = img[q] > 0.02 ? 1 : 0;
+    for (const [from, to] of [[tissue, eroded], [eroded, inner]]) {
       for (let a = 0; a < nAx; a++) {
-        if (img[a * nLat + l] > thr) {
-          first = a;
-          break;
-        }
-      }
-      if (first > 0) {
-        const v = img[first * nLat + l];
-        for (let a = 0; a < first; a++) img[a * nLat + l] = v;
-      }
-    }
-
-    let mx = 0;
-    let mn = Infinity;
-    for (let q = 0; q < n; q++) {
-      if (img[q] > mx) mx = img[q];
-      if (img[q] < mn) mn = img[q];
-    }
-    const mask = new Uint8Array(n);
-    for (let q = 0; q < n; q++) mask[q] = img[q] > mx * 0.02 ? 1 : 0;
-    let inner = mask;
-    for (let it = 0; it < 2; it++) {
-      const out = new Uint8Array(n);
-      for (let a = 1; a < nAx - 1; a++) {
-        for (let l = 1; l < nLat - 1; l++) {
+        for (let l = 0; l < nLat; l++) {
           const q = a * nLat + l;
-          out[q] = inner[q] & inner[q - 1] & inner[q + 1] & inner[q - nLat] & inner[q + nLat];
+          to[q] = from[q] & (a ? from[q - nLat] : 1) & (a < nAx - 1 ? from[q + nLat] : 1) & (l ? from[q - 1] : 1) & (l < nLat - 1 ? from[q + 1] : 1);
         }
       }
-      inner = out;
     }
 
-    // physics.py normalises the display image, whose corners outside the fan are 0: scale from 0 too
-    mn = Math.min(mn, 0);
-    const span = mx > mn ? mx - mn : 1;
     const { reflection, backscatter, attenuation, shadow, envelope, bmode } = stage;
-    const sp = new Float32Array(n);
-    let dbMax = -Infinity;
+    const fall = Float64Array.from({ length: nAx }, (_, a) => 10 ** (-((2 * p.atten * p.freq - p.tgc) * ((a * dz) / 10)) / 20));
+    const gain = GAIN_DB + p.gain;
     for (let l = 0; l < nLat; l++) {
-      let trans = 1;
+      let trans = 1; // transmission above the pixel
       let prevZ = 0;
       for (let a = 0; a < nAx; a++) {
         const q = a * nLat + l;
-        const Z = (img[q] - mn) / span + 1e-3;
-        let refl = a > 0 ? Math.abs(Z - prevZ) / (Z + prevZ) : 0;
-        refl = Math.min(1, Math.max(0, refl * p.reflect)) * inner[q];
+        const Z = img[q] + 1e-3;
+        const refl = a > 0 ? (Math.abs(Z - prevZ) / (Z + prevZ)) * inner[q] : 0;
         prevZ = Z;
-        const scat = p.scatter * Z * inner[q];
-        const depthCm = ((a / (nAx - 1)) * depth) / 10;
-        const attDb = 2 * p.atten * p.freq * depthCm - p.tgc * depthCm;
-        const att = Math.pow(10, -attDb / 20);
-        const sh = p.shadow > 0 ? trans * trans : 1; // transmission above the pixel, down and back
-        if (p.shadow > 0) trans *= Math.min(1, Math.max(0, 1 - p.shadow * refl * refl));
-        const env = (refl + scat) * att * sh;
-        const spk = p.speckle > 0 ? env * Math.exp(p.speckle * noise[q]) : env;
-        reflection[q] = refl;
+        const at = img[q] * 2048;
+        const k = at | 0;
+        const scat = (echo[k] + (echo[k + 1] - echo[k]) * (at - k)) * inner[q];
+        const sh = trans * trans; // down and back
+        trans *= Math.min(1, Math.max(0, 1 - p.shadow * refl * refl));
+        const env = (refl * p.reflect + scat) * fall[a] * sh * loss[l];
+        reflection[q] = refl * p.reflect;
         backscatter[q] = scat;
-        attenuation[q] = att;
+        attenuation[q] = fall[a];
         shadow[q] = sh;
         envelope[q] = env;
-        sp[q] = 20 * Math.log10(spk + 1e-6);
-        if (inner[q] && sp[q] > dbMax) dbMax = sp[q];
+        const db = 20 * Math.log10(env + 1e-6) + p.speckle * noise[q] + gain;
+        bmode[q] = tissue[q] ? Math.min(1, Math.max(0, 1 + db / p.range)) : 0;
       }
-    }
-    if (!isFinite(dbMax)) dbMax = 0;
-    for (let q = 0; q < n; q++) {
-      const v = (sp[q] - dbMax + p.gain + p.range) / p.range;
-      bmode[q] = mask[q] ? Math.min(1, Math.max(0, v)) : 0;
     }
   }
 
@@ -311,28 +369,5 @@ export class Simulator {
       d[o + 2] = rgb[2];
       d[o + 3] = 255;
     }
-  }
-
-  // robust 0.5 / 99.5 percentile stretch of the CBCT inside the volume (reslice.normalize_image)
-  ctStretch() {
-    const hist = new Uint32Array(256);
-    let n = 0;
-    for (let q = 0; q < this.ctPolar.length; q++) {
-      if (!this.inside[q]) continue;
-      hist[Math.min(255, (this.ctPolar[q] * 255) | 0)]++;
-      n++;
-    }
-    let lo = 0;
-    let hi = 1;
-    let acc = 0;
-    for (let b = 0; b < 256; b++) {
-      acc += hist[b];
-      if (acc >= n * 0.005 && lo === 0) lo = b / 255;
-      if (acc >= n * 0.995) {
-        hi = (b + 1) / 255;
-        break;
-      }
-    }
-    return [lo, hi > lo ? hi : lo + 1 / 255];
   }
 }

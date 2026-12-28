@@ -178,11 +178,11 @@ function run(meta, volume, surface, organBytes) {
     along: 0,
     aim: { across: 0, along: 0 }, // where the tilt is heading
     layer: "bmode",
-    params: { ...DEFAULT_PARAMS },
+    params: { ...DEFAULT_PARAMS, gain: 10 }, // the scanner's own gain is low: brighter, for the screen
   };
   const rotationOf = (T) => new THREE.Matrix4().set(T[0], T[1], T[2], 0, T[4], T[5], T[6], 0, T[8], T[9], T[10], 0, 0, 0, 0, 1);
-  // the real probe pressed straight down and never followed the skin, so a new
-  // position takes the orientation of the nearest recorded pose (trajectory.py)
+  // a new position takes the orientation of the nearest recorded pose, not one
+  // computed from the skin (trajectory.py)
   const poses = meta.sweeps.flatMap((sw) => sw.path);
   function baseAt(at) {
     let best = poses[0];
@@ -260,8 +260,9 @@ function run(meta, volume, surface, organBytes) {
   const ray = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
   const canvas = stage.renderer.domElement;
-  // the probe presses straight down, so it goes to the skin above the point under the pointer
+  // the probe comes from above, so it goes to the skin above the point under the pointer, pressed in a little
   const fall = new THREE.Vector3(0, 0, -1);
+  const PRESS = 3; // mm
   const onBody = (e) => {
     const r = canvas.getBoundingClientRect();
     ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2);
@@ -270,7 +271,7 @@ function run(meta, volume, surface, organBytes) {
     if (!hit) return null;
     ray.set(hit.point.setZ(1), fall);
     const top = ray.intersectObject(shell, false)[0];
-    return top ? cbct.worldToLocal(top.point) : null;
+    return top ? cbct.worldToLocal(top.point).addScaledVector(down, PRESS) : null;
   };
   cbct.updateMatrixWorld(true);
   let scanning = false;
@@ -352,10 +353,10 @@ function run(meta, volume, surface, organBytes) {
   const PHYS = [
     ["freq", "Frequency", 2, 10, 0.1, "MHz"],
     ["atten", "Attenuation", 0, 1.2, 0.01, "dB/cm/MHz"],
-    ["tgc", "Depth gain", 0, 4, 0.05, "dB/cm"],
-    ["scatter", "Backscatter", 0, 1, 0.01, ""],
+    ["tgc", "Depth gain", 0, 6, 0.05, "dB/cm"],
+    ["reflect", "Interfaces", 0, 6, 0.1, ""],
     ["shadow", "Shadowing", 0, 3, 0.05, ""],
-    ["speckle", "Speckle", 0, 1.2, 0.01, ""],
+    ["speckle", "Speckle", 0, 5, 0.1, "dB"],
     ["gain", "Gain", -20, 20, 0.5, "dB"],
     ["range", "Dynamic range", 20, 80, 1, "dB"],
   ];

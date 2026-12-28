@@ -3,7 +3,8 @@
 Writes ``docs/demo/data/``::
 
     meta.json       grid, US fan, tilt limits, recorded sweeps, label names
-    ct.bin.gz       uint8 CBCT on isotropic voxels (default 1 mm), cropped to the phantom
+    ct.bin.gz       uint8 CBCT on isotropic voxels (default 1 mm), cropped to the phantom; 0..255 is the
+                    one grey window of every cut (deepussim.reslice.grey)
     labels.bin.gz   uint8 label map holding only the kept organs (default: the liver)
     surface.bin     phantom surface: float32 xyz (CBCT mm) + uint32 triangle indices
     organs.bin.gz   the organs as meshes for the 3-D view: int16 positions, int8 normals, indices
@@ -39,6 +40,7 @@ FAN = ROOT / "configs" / "us_fan.json"
 # across the probe (about its x axis) and along it (about its y axis).
 TILT_ACROSS_DEG = 24.0
 TILT_ALONG_DEG = 12.0
+PRESS_MM = 3.0                     # stand-in: how far the probe is pressed into the skin
 
 
 # ----------------------------------------------------------------------------- writing
@@ -178,7 +180,9 @@ def standin(voxel_mm: float):
 
     Skin, fat and muscle layers, a liver with vessels, a gallbladder, a stomach with a gas
     pocket, both kidneys, the aorta and vena cava, the spine and two ribs: enough for the
-    physics renderer to show interfaces, attenuation and acoustic shadows.
+    physics renderer to show interfaces, attenuation and acoustic shadows. The grey values lie where
+    the measured echo (``deepussim.render.physics.ECHO_DB``) makes tissue what it is in the phantom:
+    soft tissue bright, the liver darker, everything that holds fluid darkest.
     """
     rng = np.random.default_rng(7)
     xs = np.arange(-100, 100, voxel_mm)
@@ -199,11 +203,11 @@ def standin(voxel_mm: float):
     fine = ndimage.gaussian_filter(rng.normal(0, 1, ct.shape).astype(np.float32), 0.8)
     fine /= fine.std() + 1e-6
 
-    ct[body] = 0.40 + 0.05 * tex[body]                      # bowel and soft tissue
+    ct[body] = 0.44 + 0.03 * tex[body]                      # bowel and soft tissue
     wall = body & (depth < 20) & (Y < cy + 20)
     ct[wall & (depth >= 12)] = 0.50                          # abdominal muscle
-    ct[body & (depth < 12) & (depth >= 2)] = 0.18            # subcutaneous fat
-    ct[body & (depth < 2)] = 0.60                            # skin
+    ct[body & (depth < 12) & (depth >= 2)] = 0.37            # subcutaneous fat
+    ct[body & (depth < 2)] = 0.55                            # skin
 
     def ell(c, s):
         return ((X - c[0]) / s[0]) ** 2 + ((Y - c[1]) / s[1]) ** 2 + ((Z - c[2]) / s[2]) ** 2 < 1
@@ -217,26 +221,26 @@ def standin(voxel_mm: float):
 
     inner = body & (depth >= 20)
     liver = ell((-38, 2, 30), (48, 42, 58)) & inner
-    ct[liver] = 0.60 + 0.03 * fine[liver]
+    ct[liver] = 0.575 + 0.012 * fine[liver]
     for p0, p1, rad in [((-20, 10, 75), (-58, 0, 2), 4.5), ((-28, 16, 62), (-18, -14, -8), 3.2),
                         ((-24, 12, 8), (-52, 18, 48), 5.0), ((-45, -8, 55), (-62, 12, 20), 2.6)]:
-        ct[tube(p0, p1, rad) & liver] = 0.24
+        ct[tube(p0, p1, rad) & liver] = 0.14
     gall = ell((-12, -18, -8), (11, 9, 22)) & inner
     ct[gall] = 0.12
     stomach = ell((36, -4, 34), (30, 22, 30)) & inner
-    ct[stomach] = 0.46 + 0.02 * fine[stomach]
+    ct[stomach] = 0.52 + 0.012 * fine[stomach]
     ct[stomach & (Y < -10)] = 0.02                           # gas pocket: total reflection
     kidneys = np.zeros_like(body)
     for c in [(-50, 42, -15), (52, 45, -10)]:
         k = ell(c, (16, 13, 30)) & inner
         kidneys |= k
-        ct[k] = 0.50
-        ct[ell(c, (8, 6, 18)) & k] = 0.72
+        ct[k] = 0.56
+        ct[ell(c, (8, 6, 18)) & k] = 0.44
     aorta = tube((14, 30, -90), (14, 30, 90), 10) & body
     cava = tube((-15, 32, -90), (-15, 32, 90), 11) & body
     spine = tube((0, 52, -90), (0, 52, 90), 15) & body
-    ct[aorta] = 0.40
-    ct[cava] = 0.40
+    ct[aorta] = 0.14
+    ct[cava] = 0.14
     ct[spine] = 0.95                                         # vertebral bodies
     ct[tube((0, 70, -90), (0, 70, 90), 6) & body] = 0.30
     ribs = np.zeros_like(body)
@@ -253,13 +257,13 @@ def standin(voxel_mm: float):
     affine[:3, 3] = [xs[0], ys[0], zs[0]]
     u8 = np.clip(ct * 255.0, 0, 255).astype(np.uint8)
 
-    # three recorded-style sweeps over the liver: straight down, image plane transverse
+    # three sweeps over the liver: straight down, image plane transverse, slightly pressed in
     sweeps = []
     for k, x0 in enumerate((-48.0, -32.0, -16.0)):
         path = []
         for z0 in np.linspace(-15, 65, 41):
             aa, bb = 92.0 - 0.0015 * z0 ** 2, 68.0 - 0.0010 * z0 ** 2
-            y0 = cy - bb * np.sqrt(max(0.0, 1 - (x0 / aa) ** 2))
+            y0 = cy - bb * np.sqrt(max(0.0, 1 - (x0 / aa) ** 2)) + PRESS_MM
             path.append(flat(frame(np.array([0, 1.0, 0]), np.array([1.0, 0, 0]), np.array([x0, y0, z0]))))
         sweeps.append({"name": f"sweep {k + 1}", "path": path, "frames": []})
     verts, faces = mask_surface(body, affine)
@@ -276,10 +280,10 @@ def real(args):
     sys.path.insert(0, str(ROOT / "src"))
     from PIL import Image
 
-    from _common import CBCT, COLORTABLE, LABELS, LC2_DIR, lc2_path, sequence_paths
-    from deepussim.calib.rig import probe_pose_cbct
+    from _common import CBCT, COLORTABLE, LABELS, sequence_paths
+    from deepussim.calib import Rig
     from deepussim.data import load_sequence, load_volume
-    from deepussim.lc2 import load_registration
+    from deepussim.reslice import grey
 
     vol = load_volume(CBCT)
     ct, affine = resample_iso(vol.data, vol.affine, args.voxel_mm, order=1)
@@ -287,8 +291,7 @@ def real(args):
     box = crop_box(mask, margin=4)
     ct, mask = ct[box], mask[box]
     affine = affine @ np.vstack([np.column_stack([np.eye(3), [s.start for s in box]]), [0, 0, 0, 1]])
-    lo, hi = np.percentile(ct[mask], [0.5, 99.5])
-    u8 = np.clip((ct - lo) / (hi - lo) * 255.0, 0, 255).astype(np.uint8)
+    u8 = np.round(grey(ct, vol.window) * 255.0).astype(np.uint8)
     u8[~ndimage.binary_dilation(mask, iterations=2)] = 0
 
     names = {}
@@ -311,26 +314,22 @@ def real(args):
 
     frames_dir = args.out / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
-    sweeps = []
+    sweeps, rig = [], Rig()
     for path in sequence_paths():
-        reg_path = lc2_path(LC2_DIR, path.stem)
-        if reg_path is None:
-            continue
-        seq, reg = load_sequence(path), load_registration(reg_path)
-        idx0 = int(reg["indices"][0])
-        corr = reg["refined_poses"][0] @ np.linalg.inv(probe_pose_cbct(seq.poses[idx0]))
-        contact = np.flatnonzero(seq.contact)
-        step = max(1, len(contact) // args.path_poses)
-        path_poses = [flat(corr @ probe_pose_cbct(seq.poses[i])) for i in contact[::step]]
-        picks = np.linspace(0, len(reg["indices"]) - 1, args.frames_per_sweep).round().astype(int)
+        seq = load_sequence(path, rig.image_delay_s)
+        contact, poses = seq.contact_indices, rig.poses_cbct(seq.poses, path.stem)
+
+        def evenly(n, contact=contact):
+            return np.unique(contact[np.linspace(0, len(contact) - 1, min(n, len(contact))).round().astype(int)])
+
         frames = []
-        for k in np.unique(picks):
-            i = int(reg["indices"][k])
+        for i in evenly(args.frames_per_sweep):
             img = Image.fromarray(seq.images[i]).convert("L")
             img = img.resize((img.width // 2, img.height // 2), Image.LANCZOS)
-            name = f"{path.stem}_{i:05d}.jpg"
+            name = f"{path.stem}_{seq.recorded_index[i]:05d}.jpg"
             img.save(frames_dir / name, quality=80, optimize=True)
-            frames.append({"pose": flat(reg["refined_poses"][k]), "image": f"frames/{name}"})
+            frames.append({"pose": flat(poses[i]), "image": f"frames/{name}"})
+        path_poses = [flat(poses[i]) for i in evenly(args.path_poses)]
         sweeps.append({"name": path.stem, "path": path_poses, "frames": frames})
         print(f"{path.stem}: {len(path_poses)} path poses, {len(frames)} frames")
     organs = {names[i]: labels == i for i in keep}

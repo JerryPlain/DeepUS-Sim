@@ -4,11 +4,10 @@
 const ready = import(`./sim.js${new URL(import.meta.url).search}`);
 let sim = null;
 let liver = 0;
-const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 // what each step of the physics looks like on its own
 const LAYERS = {
   reflection: (v, mx) => Math.sqrt(v / mx),
-  envelope: (v, mx) => Math.max(0, (20 * Math.log10(v / mx + 1e-6) + 50) / 50),
+  envelope: (v, mx) => Math.max(0, (20 * Math.log10(v / mx + 1e-6) + 35) / 35),
   attenuation: (v, mx) => v / mx,
 };
 
@@ -42,8 +41,7 @@ onmessage = async ({ data }) => {
   } else {
     us = image(sim.stage.bmode, (v) => [v * 255, v * 255, v * 255]);
   }
-  const [a, b] = sim.ctStretch();
-  const gray = (v, q) => (sim.inside[q] ? clamp((v - a) / (b - a), 0, 1) * 255 : 6);
+  const gray = (v, q) => (sim.inside[q] ? v * 255 : 6); // one grey window for every cut
   const ct = image(sim.ctPolar, (v, q) => {
     const g = gray(v, q);
     return [g, g, g];
