@@ -43,7 +43,7 @@
           <div>
             <h1>DeepUS-Sim</h1>
             <p class="hero__line">Ultrasound simulated from one CBCT scan. Drag the probe across the body.</p>
-            <a class="watch" href="#video"><i><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.6v12.8L14 8z" /></svg></i>Watch it explained <span>2:59</span></a>
+            <a class="watch" href="#video"><i><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.6v12.8L14 8z" /></svg></i>Watch it explained <span>3:00</span></a>
           </div>
           <dl class="story">
             <div>
@@ -100,7 +100,7 @@
           <h2>The project, explained</h2>
           <p class="part__line">What the problem is, how it is solved, and what comes out of it. With a voice, and with captions.</p>
           <div class="told">
-            <video controls playsinline preload="none" width="1920" height="1080" poster="assets/explained.jpg?v=6c6673d3" src="assets/explained.mp4?v=6c6673d3"></video>
+            <video controls playsinline preload="none" width="1920" height="1080" poster="assets/explained.jpg?v=7202843e" src="assets/explained.mp4?v=7202843e"></video>
             <button type="button" aria-label="Play the video"><i><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.6v12.8L14 8z" /></svg></i></button>
           </div>
         </section>
@@ -174,7 +174,7 @@
               <img src="assets/how-place.webp" width="900" height="720" loading="lazy" alt="A real ultrasound image. Outlines from the CBCT lie beside its dark vessels for the first guess, and exactly on them after the search." />
               <div>
                 <h3>First, find where every real image lies</h3>
-                <p>Learning from a real image takes the right cut through the CBCT. <b style="--c: var(--gold)">Thirteen numbers</b> are unknown: how the phantom lies (6), how the probe sits in the robot&rsquo;s hand (6), and how late the images arrive (1).</p>
+                <p>To learn from a real image, we need the cut through the CBCT that shows the same place. The robot knows where its hand is, but that is not enough. <b style="--c: var(--gold)">Thirteen numbers</b> are unknown: how the phantom lies (6), how the probe sits in the robot&rsquo;s hand (6), and how late the images arrive (1).</p>
                 <p>The images decide. Vessels, gallbladder and stomach stand out in the CBCT, and they are dark in ultrasound: both have to lie in the same places. The <b>cross-entropy method (CEM)</b> draws guesses, keeps the best, and draws again around them, until the outlines fit.</p>
                 <img class="eq" src="assets/eq-chain.svg" width="581" height="40" alt="p CBCT equals T phantom times T robot at time t minus delta times T mount times p image." />
                 <p class="signs"><i>p</i> is a point: its pixel in the image, and its place in the CBCT. The robot records <i>T</i><sub>robot</sub>, where its hand is at every moment <i>t</i>. Gold is what the search has to find: phantom, mount, and the delay <i>&delta;</i>.</p>
@@ -184,6 +184,7 @@
               <img src="assets/how-echo.webp" width="900" height="730" loading="lazy" alt="Top: the steps echo, absorption and speckle. Bottom: the measured echo is highest for medium grey values of the CBCT and falls to both sides, while the usual guess rises all the way." />
               <div>
                 <h3>Physics: follow the sound</h3>
+                <p>Why not learn everything? A network alone makes images that look real, but it can make things up, such as a shadow where there is none. Physics knows where shadows belong.</p>
                 <p>On its way down, sound is <b>reflected</b> where the tissue changes, <b>scattered back</b> by the tissue itself, <b>absorbed</b>, and blocked by strong reflectors. Speckle comes on top.</p>
                 <p>How strongly a tissue echoes, a CBCT cannot tell. The <b style="--c: var(--other)">usual guess</b> is that denser tissue is brighter. <b style="--c: var(--ours)">Measured</b> on real images, medium grey values echo most: vessels are dark, whether they are denser <em>or</em> less dense than the tissue around them. This curve alone lifts the anatomy score from 0.04 to 0.35.</p>
                 <img class="eq" src="assets/eq-echo.svg" width="512" height="70" alt="The echo I at depth z equals three R plus E, times ten to the minus alpha z over twenty, times the product over everything above of one minus R squared, squared." />
@@ -194,7 +195,7 @@
               <img src="assets/how-patches.webp" width="900" height="742" loading="lazy" alt="A patch of the network's image is linked to the patch at the same place of the physics image, and kept apart from other patches. The whole image is compared with the real one." />
               <div>
                 <h3>CUT: learn the rest from real images</h3>
-                <p>Contrastive unpaired translation is a network that turns one kind of image into another. Here it starts from the physics image, and learns from 1,821 real images of ten sweeps. Three losses train it:</p>
+                <p>Physics puts the shapes in the right place, but the image looks plain. So a network adds the rest. Contrastive unpaired translation turns one kind of image into another. Here it starts from the physics image, and learns from 1,821 real images of ten sweeps. Three losses train it:</p>
                 <ul>
                   <li><b>GAN:</b> a second network must not be able to tell its images from real ones.</li>
                   <li><b style="--c: var(--ours)">PatchNCE:</b> every patch has to be more like the patch at the same place of the input than like any other. So the anatomy stays where it is.</li>
@@ -208,7 +209,7 @@
               <img src="assets/how-tilt.webp" width="900" height="660" loading="lazy" alt="Four simulated images, 24, 26, 21 and 16 degrees away from the nearest recorded one, each with the outline of the liver." />
               <div>
                 <h3>New views: tilt the probe</h3>
-                <p>The simulator goes back to places where the probe really touched the phantom, and tilts it by up to 24&deg;. The tilted sweeps with the newest angles are kept: <b>250 images</b>, on average 23&deg; away from the nearest recorded one.</p>
+                <p>Any plane of the CBCT can be cut, but a probe cannot reach them all. So the simulator goes back to places where the probe really touched the phantom, and tilts it by up to 24&deg;. The tilted sweeps with the newest angles are kept: <b>250 images</b>, on average 23&deg; away from the nearest recorded one.</p>
                 <p>Each of them comes with the outline of the <b style="--c: var(--gold)">liver</b>. The number beside an image is its angle to the nearest recorded one.</p>
               </div>
             </article>
