@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,300..700;1,8..60,300..700&display=swap" />
     <link rel="stylesheet" href="demo/showcase.css?v=d87dbe57ab" />
-    <link rel="stylesheet" href="demo/demo.css?v=0af0fed7b9" />
+    <link rel="stylesheet" href="demo/demo.css?v=af0fca8688" />
     <script type="importmap">
       {
         "imports": {
@@ -43,7 +43,7 @@
           <div>
             <h1>DeepUS-Sim</h1>
             <p class="hero__line">Ultrasound simulated from one CBCT scan. Drag the probe across the body.</p>
-            <a class="watch" href="#video"><i><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.6v12.8L14 8z" /></svg></i>Watch it explained <span>1:56</span></a>
+            <a class="watch" href="#video"><i><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.6v12.8L14 8z" /></svg></i>Watch it explained <span>2:59</span></a>
           </div>
           <dl class="story">
             <div>
@@ -56,7 +56,7 @@
             </div>
             <div>
               <dt>Outcome</dt>
-              <dd><b>The geometry holds:</b> every real frame registered, 236 new views labelled for free. The texture does not yet: they leave liver segmentation where it was.</dd>
+              <dd><b>The anatomy is right:</b> on sweeps no network has seen, the simulated images nearly match how well two real ones of the same place agree. But they do not help to find the liver yet.</dd>
             </div>
           </dl>
         </div>
@@ -100,39 +100,145 @@
           <h2>The project, explained</h2>
           <p class="part__line">What the problem is, how it is solved, and what comes out of it. With a voice, and with captions.</p>
           <div class="told">
-            <video controls playsinline preload="none" width="1920" height="1080" poster="assets/explained.jpg?v=b3110935" src="assets/explained.mp4?v=b3110935"></video>
+            <video controls playsinline preload="none" width="1920" height="1080" poster="assets/explained.jpg?v=6c6673d3" src="assets/explained.mp4?v=6c6673d3"></video>
             <button type="button" aria-label="Play the video"><i><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.6v12.8L14 8z" /></svg></i></button>
+          </div>
+        </section>
+
+        <section class="part" id="compare">
+          <h2>Real or simulated?</h2>
+          <p class="part__line">Five of the 15 real sweeps are kept from every network. Pick one of them, and pull the line across the image: on the left is the real scanner, on the right what is simulated from the CBCT for the same pose.</p>
+          <div class="cmp">
+            <div>
+              <div class="cmp__view" id="cmpView">
+                <canvas aria-label="One ultrasound image: the left part is real, the right part simulated"></canvas>
+                <p class="cmp__tag">Real<small>scanner</small></p>
+                <p class="cmp__tag cmp__tag--made"><b id="cmpMade">Physics-refined</b><small id="cmpNote">same pose</small></p>
+                <span class="cmp__line" id="cmpLine" role="slider" tabindex="0" aria-label="The line between real and simulated" aria-valuemin="0" aria-valuemax="100"></span>
+              </div>
+              <div class="cmp__time">
+                <button type="button" class="btn btn--round" id="cmpPlay" aria-label="Play the sweep"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2v12l10-6z" /></svg><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h3v11H4zM9 2.5h3v11H9z" /></svg></button>
+                <div class="cmp__curve" id="cmpCurve" role="slider" tabindex="0" aria-label="The way through the sweep" aria-valuemin="1"><svg viewBox="0 0 600 84" preserveAspectRatio="none" aria-hidden="true"></svg><i></i><u></u></div>
+                <p class="cmp__now"><b id="cmpNow">&nbsp;</b><span id="cmpWhere">&nbsp;</span></p>
+              </div>
+            </div>
+            <div class="cmp__side">
+              <div class="cmp__pick"><span>Sweep</span><div class="seg" id="cmpSweep" role="group" aria-label="Sweep"></div></div>
+              <h3>Is it the right anatomy?</h3>
+              <p>1 is the same image, 0 an unrelated one. Two real images of one place, less than 5&nbsp;mm apart, reach 0.58.</p>
+              <div class="cmp__list" id="cmpList" role="radiogroup" aria-label="What draws the right half">
+                <button type="button" role="radio" data-name="CBCT" data-tag="CBCT"><b>The CBCT itself</b><em></em><span>what all of them start from</span><i></i></button>
+                <button type="button" role="radio" data-name="physics, measured echo"><b>Physics</b><em></em><span>follows the sound down every line</span><i></i></button>
+                <button type="button" role="radio" data-name="CUT"><b>CUT</b><em></em><span>a network, straight from the CBCT</span><i></i></button>
+                <button type="button" role="radio" data-name="physics-refined"><b>Physics-refined</b><em></em><span>physics first, the network adds what it misses</span><i></i></button>
+                <button type="button" role="radio" data-name="nearest recorded picture" data-note="of another sweep"><b>Nearest recorded image</b><em></em><span>for comparison: nothing is simulated</span><i></i></button>
+                <button type="button" role="radio" data-name="CUT, old calibration" data-tag="First calibration"><b>CUT, first calibration</b><em></em><span>the same network, but the images lie in the wrong place</span><i></i></button>
+              </div>
+            </div>
+          </div>
+          <p class="fine">
+            The score is a correlation. All images of a sweep look alike, so what they share is taken out first, and only what changes along the sweep is
+            compared. The bars are means over all 863 images of the five sweeps; the curve shows up to 64 images of this one, evenly spaced, none picked.
+            Until December 2026, this project used the first calibration: left and right were swapped, and the robot&rsquo;s hand was counted twice.
+            <a href="https://github.com/JerryPlain/DeepUS-Sim#results">All numbers</a>
+          </p>
+        </section>
+
+        <section class="part" id="how">
+          <h2>How it works</h2>
+          <p class="part__line">The CBCT is cut where the probe points. Physics and a network turn the cut into ultrasound, and the outline of the liver comes along.</p>
+          <ol class="chain">
+            <li>
+              <span><img src="assets/how-cbct.webp" width="480" height="345" loading="lazy" alt="A fan-shaped cut through the CBCT, with ribs in white and two vessels." /></span>
+              <h3>CBCT</h3>
+              <p>One scan of the phantom, cut at the pose of the probe.</p>
+            </li>
+            <li>
+              <span><img src="assets/how-physics.webp" width="480" height="345" loading="lazy" alt="The same cut as a grainy ultrasound image made by the physics model." /></span>
+              <h3>Physics</h3>
+              <p>Follows the sound down every scan line and draws its echoes.</p>
+            </li>
+            <li>
+              <span><img src="assets/how-network.webp" width="480" height="345" loading="lazy" alt="The same view after the network, with a sharper texture and bright edges, like a real image." /></span>
+              <h3>CUT</h3>
+              <p>A network, trained on real images, adds what the physics misses.</p>
+            </li>
+            <li>
+              <span><img src="assets/how-label.webp" width="480" height="345" loading="lazy" alt="The finished image with the outline of the liver in gold." /></span>
+              <h3>Label</h3>
+              <p>The liver was outlined once, in the CBCT. The cut brings its outline along.</p>
+            </li>
+          </ol>
+          <div class="how">
+            <article>
+              <img src="assets/how-place.webp" width="900" height="720" loading="lazy" alt="A real ultrasound image. Outlines from the CBCT lie beside its dark vessels for the first guess, and exactly on them after the search." />
+              <div>
+                <h3>First, find where every real image lies</h3>
+                <p>Learning from a real image takes the right cut through the CBCT. <b style="--c: var(--gold)">Thirteen numbers</b> are unknown: how the phantom lies (6), how the probe sits in the robot&rsquo;s hand (6), and how late the images arrive (1).</p>
+                <p>The images decide. Vessels, gallbladder and stomach stand out in the CBCT, and they are dark in ultrasound: both have to lie in the same places. The <b>cross-entropy method (CEM)</b> draws guesses, keeps the best, and draws again around them, until the outlines fit.</p>
+                <img class="eq" src="assets/eq-chain.svg" width="581" height="40" alt="p CBCT equals T phantom times T robot at time t minus delta times T mount times p image." />
+                <p class="signs"><i>p</i> is a point: its pixel in the image, and its place in the CBCT. The robot records <i>T</i><sub>robot</sub>, where its hand is at every moment <i>t</i>. Gold is what the search has to find: phantom, mount, and the delay <i>&delta;</i>.</p>
+              </div>
+            </article>
+            <article>
+              <img src="assets/how-echo.webp" width="900" height="730" loading="lazy" alt="Top: the steps echo, absorption and speckle. Bottom: the measured echo is highest for medium grey values of the CBCT and falls to both sides, while the usual guess rises all the way." />
+              <div>
+                <h3>Physics: follow the sound</h3>
+                <p>On its way down, sound is <b>reflected</b> where the tissue changes, <b>scattered back</b> by the tissue itself, <b>absorbed</b>, and blocked by strong reflectors. Speckle comes on top.</p>
+                <p>How strongly a tissue echoes, a CBCT cannot tell. The <b style="--c: var(--other)">usual guess</b> is that denser tissue is brighter. <b style="--c: var(--ours)">Measured</b> on real images, medium grey values echo most: vessels are dark, whether they are denser <em>or</em> less dense than the tissue around them. This curve alone lifts the anatomy score from 0.04 to 0.35.</p>
+                <img class="eq" src="assets/eq-echo.svg" width="512" height="70" alt="The echo I at depth z equals three R plus E, times ten to the minus alpha z over twenty, times the product over everything above of one minus R squared, squared." />
+                <p class="signs"><i>R</i> is the reflection at an edge, <i>E</i> the measured echo of the tissue, <i>&alpha;</i> the absorption in dB per centimetre. The product is the shadow of everything above the depth <i>z</i>.</p>
+              </div>
+            </article>
+            <article>
+              <img src="assets/how-patches.webp" width="900" height="742" loading="lazy" alt="A patch of the network's image is linked to the patch at the same place of the physics image, and kept apart from other patches. The whole image is compared with the real one." />
+              <div>
+                <h3>CUT: learn the rest from real images</h3>
+                <p>Contrastive unpaired translation is a network that turns one kind of image into another. Here it starts from the physics image, and learns from 1,821 real images of ten sweeps. Three losses train it:</p>
+                <ul>
+                  <li><b>GAN:</b> a second network must not be able to tell its images from real ones.</li>
+                  <li><b style="--c: var(--ours)">PatchNCE:</b> every patch has to be more like the patch at the same place of the input than like any other. So the anatomy stays where it is.</li>
+                  <li><b style="--c: var(--gold)">L1:</b> the image has to match the real one from the same pose. That is possible because the calibration is right.</li>
+                </ul>
+                <img class="eq" src="assets/eq-loss.svg" width="499" height="36" alt="The loss is the GAN loss plus the PatchNCE loss plus ten times the L1 distance between G of x and y." />
+                <p class="signs"><i>x</i> is the physics image, <i>G</i>(<i>x</i>) what the network makes of it, <i>y</i> the real image. Both are blurred for the comparison, because speckle never matches.</p>
+              </div>
+            </article>
+            <article>
+              <img src="assets/how-tilt.webp" width="900" height="660" loading="lazy" alt="Four simulated images, 24, 26, 21 and 16 degrees away from the nearest recorded one, each with the outline of the liver." />
+              <div>
+                <h3>New views: tilt the probe</h3>
+                <p>The simulator goes back to places where the probe really touched the phantom, and tilts it by up to 24&deg;. The tilted sweeps with the newest angles are kept: <b>250 images</b>, on average 23&deg; away from the nearest recorded one.</p>
+                <p>Each of them comes with the outline of the <b style="--c: var(--gold)">liver</b>. The number beside an image is its angle to the nearest recorded one.</p>
+              </div>
+            </article>
+          </div>
+          <p class="fine">The real image is from sweep 11, which no network has seen. <a href="https://github.com/JerryPlain/DeepUS-Sim#how-it-works">The method in detail</a></p>
+        </section>
+
+        <section class="part" id="liver">
+          <h2>Does it help to find the liver?</h2>
+          <p class="part__line">Not yet. A small network on top of a frozen SAM&nbsp;2 encoder learns to outline the liver, and is tested on 81 real images from the five sweeps that no network has seen.</p>
+          <div class="liver">
+            <div class="liver__bars">
+              <p style="--v: 61.9"><span>80 real images</span><b>0.62</b><i></i></p>
+              <p style="--v: 61.5"><span>80 real + 216 simulated images</span><b>0.61</b><i></i></p>
+              <p style="--v: 45.7"><span>216 simulated images only</span><b>0.46</b><i></i></p>
+              <p class="is-floor" style="--v: 42.3"><span>no network: one fixed outline for every image</span><b>0.42</b><i></i></p>
+            </div>
+            <div>
+              <p>Dice score: 1 is a perfect outline. Each number is the mean of five training runs. The first two differ by less than the runs do among themselves.</p>
+              <p>A simple classifier still tells the simulated images from the real ones, every single time. <b>The anatomy is right, the look is not there yet.</b></p>
+            </div>
           </div>
         </section>
 
         <section class="part">
           <h2>On the real phantom</h2>
-          <p class="part__line">Fifteen robot sweeps, 6,309 frames, each registered to the phantom&rsquo;s CBCT. Then the robot replays them in simulation, and the four images of every pose line up.</p>
+          <p class="part__line">The robot repeats a recorded sweep in simulation, on the phantom built from its CBCT. What the probe sees at every pose lines up with the real image.</p>
           <figure class="clip">
             <video data-loop muted playsinline loop preload="metadata" poster="https://jerryplain.github.io/assets/img/projects/deepus-sim.jpg" src="https://jerryplain.github.io/assets/video/projects/deepus-sim-hd.mp4"></video>
           </figure>
-          <div class="duels">
-            <div class="duel">
-              <h3>Probe face to skin, at the measured placement and after registration <span>(lower is better)</span></h3>
-              <p class="ours"><b>1<small>mm</small></b><em>registered</em><i style="--v: 1"></i></p>
-              <p class="other"><b>101<small>mm</small></b><em>measured</em><i style="--v: 96"></i></p>
-            </div>
-            <div class="duel">
-              <h3>Generated views with a bright band in the far field <span>(lower is better)</span></h3>
-              <p class="ours"><b>0<small>%</small></b><em>physics model</em><i style="--v: 0.6"></i></p>
-              <p class="other"><b>94<small>%</small></b><em>learned (CUT)</em><i style="--v: 94"></i></p>
-            </div>
-            <div class="duel">
-              <h3>Liver segmentation on real frames, Dice <span>(higher is better)</span></h3>
-              <p class="ours"><b>0.458</b><em>with 236 generated</em><i style="--v: 45.8"></i></p>
-              <p class="other"><b>0.460</b><em>real frames only</em><i style="--v: 46"></i></p>
-            </div>
-          </div>
-          <p class="fine">
-            One abdominal phantom, one CBCT at 0.81 mm. New views come from tilting the probe at real contact points: 236 of them, 26.5&deg; from the
-            nearest real beam on average. Segmentation: a frozen SAM2 encoder with a small trained head, 80 real training frames, 290 held-out test
-            frames, 3 seeds. <a href="https://github.com/JerryPlain/DeepUS-Sim#4--sim--real-is-the-generated-data-useful-on-real-data">What is still missing</a>
-          </p>
         </section>
 
         <section class="part blog" id="blog">
@@ -175,5 +281,6 @@
     </div>
     <script type="module" src="demo/app.js?v=8f802f14d3"></script>
     <script type="module" src="demo/told.js?v=1"></script>
+    <script type="module" src="demo/compare.js?v=d8b0ee22ca"></script>
   </body>
 </html>
