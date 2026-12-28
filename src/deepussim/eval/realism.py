@@ -2,7 +2,8 @@
 
 Three families, each answering a different question:
 
-* **fidelity** (generated vs. its LC2-aligned real frame) -- masked SSIM / PSNR / L1;
+* **fidelity** (generated vs. the real frame of the same pose) -- masked SSIM / PSNR / L1. Pictures of
+  one sweep look alike anyway; whether the *anatomy* is right, ask :mod:`deepussim.eval.anatomy`;
 * **realism** (generated *set* vs. real *set*, no alignment) -- pixel-histogram
   Wasserstein-1, Nakagami-``m`` Wasserstein-1 (speckle statistics), and a texture Frechet
   distance on first-order + GLCM features (an FID-style distance that needs no ImageNet net);

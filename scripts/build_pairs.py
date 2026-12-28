@@ -1,85 +1,90 @@
 #!/usr/bin/env python
-"""Build the {CBCT sector <-> real US} training pairs from the LC2-registered frames.
+"""Build the {CBCT cut <-> real US} training pairs: the pictures taken in contact, next to the cut that each one shows.
 
-    python scripts/build_pairs.py                                   # CBCT source (CUT)
-    python scripts/build_pairs.py --source physics \\
-        --out data/pairs_physics/pairs.npz                             # physics source (refiner)
+    python scripts/build_pairs.py                                      # CBCT source (CUT)        -> data/pairs/cbct
+    python scripts/build_pairs.py --source physics                     # physics source (refiner) -> data/pairs/physics
+    python scripts/build_pairs.py --rig configs/rig_superseded.json \\
+        --frames-of data/pairs/cbct --out data/pairs/superseded           # the same pictures, another geometry
 
-The CBCT is sampled directly onto the fitted US display grid at each LC2-refined pose, so it is
-pixel-aligned with the real frame by construction. With ``--source physics`` the renderer input
-becomes the physics B-mode render of that sector: a generator trained on those pairs only has to
-add realistic texture to already-correct depth physics (the *physics-refined* renderer).
+The CBCT is sampled straight onto the US display grid at the calibrated pose, so a pair is pixel-aligned by
+construction. With ``--source physics`` the renderer input is the physics B-mode of that cut instead: a generator
+trained on those pairs only has to add realistic texture (the *physics-refined* renderer).
 
-Keys: ``source`` (renderer input, [0, 1]), ``cbct`` (CBCT sector, [0, 1]), ``us`` (real frame,
-0-255), ``refined_poses``, ``sequence``, ``frame_index``, ``lc2_before/after``,
-``inside_before/after``, ``source_kind``.
+Layout of the folder::
+
+    source.npy   (N, H, W) uint8   renderer input
+    us.npy       (N, H, W) uint8   the real frame, black outside the fan
+    index.npz    sweep, frame (in the recording), poses (T_cbct_from_probe, mm), inside, source_kind
 """
 from __future__ import annotations
 
 import argparse
-import csv
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 
-from _common import CBCT, FAN, LC2_DIR, PAIRS, lc2_path, sequence_paths
-from deepussim.calib import UsFan
+from _common import CBCT, FAN, PAIRS, sequence_paths
+from deepussim.calib import Rig, UsFan
 from deepussim.data import load_sequence, load_volume
-from deepussim.lc2 import load_registration
 from deepussim.render.physics import render_display
-from deepussim.reslice import cbct_on_us_grid
+from deepussim.reslice import grey, render_on_us_grid
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--sequences", nargs="+", type=Path, default=None)
-    ap.add_argument("--lc2-dir", type=Path, default=LC2_DIR)
     ap.add_argument("--volume", type=Path, default=CBCT)
     ap.add_argument("--fan", type=Path, default=FAN)
+    ap.add_argument("--rig", type=Path, default=None, help="rig.json of calibrate_rig.py (default: calib/rig.py)")
     ap.add_argument("--source", choices=("cbct", "physics"), default="cbct")
-    ap.add_argument("--depth-mm", type=float, default=93.0, help="physics source: depth over the image")
-    ap.add_argument("--out", type=Path, default=PAIRS)
+    ap.add_argument("--every", type=int, default=2, help="use every n-th contact frame")
+    ap.add_argument("--min-inside", type=float, default=0.85, help="smallest share of the fan inside the CBCT")
+    ap.add_argument("--frames-of", type=Path, help="take exactly the frames of this set of pairs")
+    ap.add_argument("--jobs", type=int, default=min(16, os.cpu_count() or 1))
+    ap.add_argument("--out", type=Path, default=None)
     args = ap.parse_args()
+    out = args.out or PAIRS / args.source
 
-    volume, fan = load_volume(args.volume), UsFan.load(args.fan)
-    cols = {k: [] for k in ("cbct", "us", "refined_poses", "sequence", "frame_index", "lc2_before",
-                            "lc2_after", "inside_before", "inside_after")}
+    volume, fan, rig = load_volume(args.volume), UsFan.load(args.fan), Rig.load(args.rig)
+    support, t0 = fan.support_mask(), time.time()
+    like = np.load(args.frames_of / "index.npz") if args.frames_of else None
+
+    def cut(pose):
+        img, valid = render_on_us_grid(volume, pose, fan)
+        sector = grey(img, volume.window) * valid
+        if args.source == "physics":
+            sector = render_display(sector, fan)
+        return np.round(sector * 255).astype(np.uint8), valid.sum() / support.sum()
+
+    source, real, index = [], [], {"sweep": [], "frame": [], "poses": [], "inside": []}
     for path in args.sequences or sequence_paths():
-        reg_path = lc2_path(args.lc2_dir, path.stem)
-        if reg_path is None:
-            print(f"skip {path.name}: no LC2 result in {args.lc2_dir}")
-            continue
-        seq, reg = load_sequence(path), load_registration(reg_path)
-        for k, (fr, pose) in enumerate(zip(reg["indices"], reg["refined_poses"])):
-            cols["cbct"].append(cbct_on_us_grid(volume, pose, fan))
-            cols["us"].append(seq.images[int(fr)].astype(np.float32))
-            cols["refined_poses"].append(pose)
-            cols["sequence"].append(path.name)
-            cols["frame_index"].append(int(fr))
-            for key in ("lc2_before", "lc2_after", "inside_before", "inside_after"):
-                cols[key].append(float(reg[key][k]))
-        print(f"{path.name}: {len(reg['indices'])} pairs")
+        seq = load_sequence(path, rig.image_delay_s)
+        recorded = seq.recorded_index
+        if like is not None:
+            idx = np.flatnonzero(np.isin(recorded, like["frame"][like["sweep"] == path.stem]))
+        else:
+            idx = seq.contact_indices[:: args.every]
+        poses = rig.poses_cbct(seq.poses[idx], seq.name)
+        with ThreadPoolExecutor(args.jobs) as pool:
+            cuts = list(pool.map(cut, poses))
+        keep = [k for k, (_, inside) in enumerate(cuts) if like is not None or inside >= args.min_inside]
+        for k in keep:
+            source.append(cuts[k][0])
+            real.append(np.where(support, seq.images[idx[k]], 0).astype(np.uint8))
+            for key, value in (("sweep", path.stem), ("frame", int(recorded[idx[k]])), ("poses", poses[k]),
+                               ("inside", cuts[k][1])):
+                index[key].append(value)
+        print(f"{path.stem:7s} {len(seq.contact_indices):5d} frames in contact, {len(keep):4d} pairs"
+              f"  ({time.time() - t0:.0f} s)", flush=True)
 
-    arrays = {k: np.asarray(v) for k, v in cols.items()}
-    arrays["cbct"] = arrays["cbct"].astype(np.float32)
-    if args.source == "physics":
-        support = fan.support_mask()
-        arrays["source"] = np.stack([render_display(c, args.depth_mm, support=support)
-                                     for c in arrays["cbct"]]).astype(np.float32)
-    else:
-        arrays["source"] = arrays["cbct"]
-    arrays["source_kind"] = np.array(args.source)
-
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(args.out, **arrays)
-    with (args.out.parent / "manifest.csv").open("w", newline="") as fh:
-        keys = ("sequence", "frame_index", "lc2_before", "lc2_after", "inside_before", "inside_after")
-        w = csv.writer(fh)
-        w.writerow(("pair_index",) + keys)
-        for i in range(len(arrays["us"])):
-            w.writerow([i] + [arrays[k][i] for k in keys])
-    print(f"{len(arrays['us'])} pairs ({args.source} source), LC2 "
-          f"{arrays['lc2_before'].mean():.3f} -> {arrays['lc2_after'].mean():.3f} -> {args.out}")
+    out.mkdir(parents=True, exist_ok=True)
+    np.save(out / "source.npy", np.stack(source))
+    np.save(out / "us.npy", np.stack(real))
+    np.savez(out / "index.npz", source_kind=args.source, **{k: np.asarray(v) for k, v in index.items()})
+    print(f"{len(source)} pairs ({args.source} source) -> {out}")
 
 
 if __name__ == "__main__":

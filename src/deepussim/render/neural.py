@@ -1,8 +1,8 @@
 """Inference with a trained CUT generator: any ``[0, 1]`` source image -> US-like image.
 
-Inputs are min/max-normalised per image to ``[-1, 1]`` (the training convention); outputs are
-mapped back to ``[0, 1]``. The source is a CBCT sector for the *CUT* renderer and a physics
-B-mode image for the *physics-refined* renderer.
+The networks work on ``[-1, 1]``: black is -1 and white is +1 in every picture. Nothing is stretched picture by
+picture, so the generator sees the grey levels that the reslicer and the scanner gave. The source is a CBCT cut
+for the *CUT* renderer and a physics B-mode image for the *physics-refined* renderer.
 """
 from __future__ import annotations
 
@@ -12,12 +12,9 @@ import numpy as np
 
 
 def to_unit(x: np.ndarray) -> np.ndarray:
-    """Per-image min/max normalisation to ``[-1, 1]``."""
-    x = np.asarray(x, dtype=np.float32)
-    lo, hi = float(np.nanmin(x)), float(np.nanmax(x))
-    if hi - lo < 1e-6:
-        return np.zeros_like(x, dtype=np.float32)
-    return (x - lo) / (hi - lo) * 2.0 - 1.0
+    """``[0, 1]`` -> ``[-1, 1]``; 8-bit pictures are divided by 255 first."""
+    x = np.asarray(x)
+    return x.astype(np.float32) / (127.5 if x.dtype == np.uint8 else 0.5) - 1.0
 
 
 def from_unit(y: np.ndarray) -> np.ndarray:
@@ -45,7 +42,7 @@ class NeuralRenderer:
 
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.G, ck = load_generator(ckpt, self.device)
-        self.epoch = ck.get("epoch")
+        self.step = ck.get("step")
 
     def render_batch(self, images: np.ndarray, batch_size: int = 4, raw: bool = False,
                      log=None) -> np.ndarray:

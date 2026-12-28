@@ -1,7 +1,7 @@
 """CUT networks (pure PyTorch): ResNet generator, PatchGAN discriminator, PatchNCE MLP.
 
-Single-channel in / out. The generator can return intermediate encoder features
-(``encode_only``) for the PatchNCE loss. Module layout is kept stable so trained
+Single-channel in / out. The generator can return the features of its encoder next to the picture
+(``layers``), or stop after them (``encode_only``): the PatchNCE loss compares them. Module layout is kept stable so trained
 ``generator.pt`` checkpoints load with ``load_state_dict``.
 """
 from __future__ import annotations
@@ -58,8 +58,8 @@ class ResnetGenerator(nn.Module):
             if i in layers:
                 feats.append(x)
             if encode_only and i >= max(layers):
-                break
-        return feats
+                return feats
+        return x, feats
 
 
 class NLayerDiscriminator(nn.Module):

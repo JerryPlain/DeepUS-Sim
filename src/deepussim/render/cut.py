@@ -1,15 +1,15 @@
-"""CUT (contrastive unpaired translation) with an optional weak paired term.
+"""CUT (contrastive unpaired translation) with a paired term.
 
 Generator loss::
 
     L_G = L_GAN(G, D) + lambda_NCE * PatchNCE(x, G(x)) [+ PatchNCE(y, G(y))]
-          + lambda_pair * L1(G(x), y_paired)
+          + lambda_pair * L1(blur(G(x)), blur(y_paired))
 
-PatchNCE pulls each output patch toward the input patch at the same location and away from
-the others -- structure preservation without pixel-aligned pairs, which suits LC2 pairs that
-are good but not pixel-perfect. ``lambda_pair`` must stay small (0.05): it only *biases* the
-output toward the registered frame; if it dominates, residual misregistration turns into blur.
-``lambda_pair = 0`` is plain unpaired CUT.
+PatchNCE pulls each output patch toward the input patch at the same location and away from the others: the
+structure of the input is kept. That needs no pairs, but it cannot tell how *bright* a tissue echoes. The paired
+term does: it asks for the brightness of the real frame, blurred over 17 px (2.8 mm), so that the speckle is left
+to the discriminator. It can be strong (``lambda_pair = 10``) only because the pairs show the same anatomy; with a
+wrong geometry it teaches the wrong brightness. ``lambda_pair = 0`` is plain unpaired CUT.
 """
 from __future__ import annotations
 
@@ -56,8 +56,8 @@ class CUTModel(nn.Module):
         pf, pr = self.D(fake.detach()), self.D(real)
         return 0.5 * (F.mse_loss(pf, torch.zeros_like(pf)) + F.mse_loss(pr, torch.ones_like(pr)))
 
-    def patchnce(self, src: torch.Tensor, gen: torch.Tensor) -> torch.Tensor:
-        fs = self.G(src, NCE_LAYERS, encode_only=True)
+    def patchnce(self, fs: list[torch.Tensor], gen: torch.Tensor) -> torch.Tensor:
+        """``fs``: the encoder features of the input, ``gen``: the picture made from it."""
         fg = self.G(gen, NCE_LAYERS, encode_only=True)
         k, ids = self.F(fs, self.num_patches)
         q, _ = self.F(fg, self.num_patches, patch_ids=ids)
@@ -65,13 +65,14 @@ class CUTModel(nn.Module):
 
     def g_loss(self, src: torch.Tensor, real: torch.Tensor):
         """Unpaired generator loss. Returns ``(total, fake, parts)``."""
-        fake = self.G(src)
+        fake, fs = self.G(src, NCE_LAYERS)
         pred = self.D(fake)
         gan = self.lambda_gan * F.mse_loss(pred, torch.ones_like(pred))
-        nce = self.patchnce(src, fake)
+        nce = self.patchnce(fs, fake)
         total, parts = gan + nce, {"gan": float(gan.detach()), "nce": float(nce.detach())}
         if self.nce_idt:                                  # identity PatchNCE on real US
-            idt = self.patchnce(real, self.G(real))
+            same, fr = self.G(real, NCE_LAYERS)
+            idt = self.patchnce(fr, same)
             total = total + idt
             parts["nce_idt"] = float(idt.detach())
         return total, fake, parts
@@ -79,11 +80,12 @@ class CUTModel(nn.Module):
     @torch.no_grad()
     def materialize(self, src: torch.Tensor) -> None:
         """Build the lazy PatchNCE MLPs (call before creating the optimiser)."""
-        self.patchnce(src, self.G(src))
+        fake, fs = self.G(src, NCE_LAYERS)
+        self.patchnce(fs, fake)
 
 
 def paired_l1(fake: torch.Tensor, target: torch.Tensor, blur: int = 1) -> torch.Tensor:
-    """Weak paired L1; ``blur > 1`` (odd) average-pools both first to forgive small misregistration."""
+    """L1 to the paired real picture; ``blur > 1`` (odd) averages both first, so that speckle does not count."""
     if blur > 1:
         if blur % 2 == 0:
             raise ValueError("blur must be odd")
