@@ -1,43 +1,23 @@
-"""LC2 registration: refine the calibrated probe poses of a sweep against the CBCT.
+"""LC2: how well does a CBCT cut explain an ultrasound picture, patch by patch?
 
-**Metric.** US brightness is not a linear function of CBCT intensity, but *locally* a US patch
-is well explained by a linear combination of the CBCT intensity and its gradient magnitude
-(Wein et al., MICCAI 2008/2013)::
+US brightness is not a linear function of CBCT intensity, but *locally* a US patch is well explained by a linear
+combination of the CBCT intensity and its gradient magnitude (Wein et al., MICCAI 2008/2013)::
 
     US ~= a * CBCT + b * |grad CBCT| + c          (a, b, c fit per local window)
 
-LC2 is the share of US variance this explains, averaged over windows weighted by their US
-variance (textured regions count, black background does not). LC2 is in [0, 1].
+LC2 is the share of US variance this explains, averaged over windows weighted by their US variance (textured regions
+count, black background does not). It lies in [0, 1].
 
-**Search.** A small rigid correction ``C`` (3 rotations about a centre + 3 translations) is
-applied in the CBCT frame, ``refined = C @ init``, and found with a bounded Powell search
-(default +-15 mm / +-15 deg -- inside the expected calibration residual):
-
-* :func:`register_global` -- ONE correction shared by every frame of the sweep (robust,
-  recommended: the residual is a per-sweep placement error);
-* :func:`register_per_frame` -- an independent correction per frame (flexible, but can
-  "game" the metric by grazing the surface on low-texture data).
-
-Always read LC2 together with the fan **tissue coverage** (:func:`fraction_inside`): LC2 up
-while coverage goes down is gaming, not alignment.
+Here it only *checks* the calibration (``scripts/check_calibration.py``), which is fitted with another score. It is no
+good for correcting single sweeps: on this phantom, with little texture and strong shadows, a search over a few
+millimetres and degrees raises LC2 in every sweep and pulls the picture off the anatomy in every sweep.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-
 import numpy as np
 from scipy.ndimage import uniform_filter
-from scipy.optimize import minimize
-
-from .calib.fan import UsFan, unwrap_fan
-from .calib.rig import T_WORLD_FROM_CBCT, probe_pose_cbct
-from .data.sequence import Sequence
-from .data.volume import Volume
-from .geometry import make_transform, rot_x, rot_y, rot_z, translation
-from .reslice import ProbeGeometry, fraction_inside, reslice_polar
 
 
-# --------------------------------------------------------------------------- metric
 def gradient_magnitude(img: np.ndarray) -> np.ndarray:
     gy, gx = np.gradient(np.asarray(img, dtype=float))
     return np.hypot(gx, gy)
@@ -78,126 +58,3 @@ def lc2_similarity(us: np.ndarray, ct: np.ndarray, patch: int = 9,
         w = w * np.asarray(mask, dtype=float)
     wsum = float(w.sum())
     return float((w * lc2).sum() / wsum) if wsum > eps else 0.0
-
-
-# --------------------------------------------------------------------------- problem
-@dataclass
-class FrameTarget:
-    index: int               # frame index in the sweep
-    us_polar: np.ndarray     # real US unwrapped onto the polar grid
-    init_pose: np.ndarray    # calibrated T_cbct_from_probe (mm)
-
-
-@dataclass
-class LC2Problem:
-    """CBCT + polar fan + the frames of one sweep to score poses against."""
-
-    volume: Volume
-    geom: ProbeGeometry
-    frames: list[FrameTarget] = field(default_factory=list)
-
-    def cbct_polar(self, pose: np.ndarray) -> np.ndarray:
-        return reslice_polar(self.volume, pose, self.geom)
-
-    def score(self, pose: np.ndarray, us_polar: np.ndarray) -> float:
-        return lc2_similarity(us_polar, self.cbct_polar(pose))
-
-    def coverage(self, pose: np.ndarray) -> float:
-        return fraction_inside(self.cbct_polar(pose))
-
-
-def build_problem(volume: Volume, seq: Sequence, fan: UsFan, n_frames: int = 10,
-                  T_world_from_cbct: np.ndarray = T_WORLD_FROM_CBCT,
-                  n_ax: int = 512, n_lat: int = 256) -> LC2Problem:
-    """Pick ``n_frames`` evenly spaced contact frames and their calibrated init poses."""
-    geom = fan.to_probe_geometry(n_ax=n_ax, n_lat=n_lat)
-    idx = seq.contact_indices
-    sel = idx[np.linspace(0, len(idx) - 1, min(n_frames, len(idx)), dtype=int)]
-    frames = [FrameTarget(index=int(i),
-                          us_polar=unwrap_fan(seq.images[i], fan, n_ax=n_ax, n_lat=n_lat),
-                          init_pose=probe_pose_cbct(seq.poses[i], T_world_from_cbct))
-              for i in sel]
-    return LC2Problem(volume=volume, geom=geom, frames=frames)
-
-
-# --------------------------------------------------------------------------- search
-def correction_matrix(params, center) -> np.ndarray:
-    """Rigid correction from ``[rx, ry, rz (deg), tx, ty, tz (mm)]``, rotating about ``center``.
-
-    Rotating about a point in the imaged region (not the far CBCT origin) keeps rotation and
-    translation nearly decoupled, so the bounded search is well behaved.
-    """
-    rx, ry, rz, tx, ty, tz = params
-    R = rot_z(np.deg2rad(rz)) @ rot_y(np.deg2rad(ry)) @ rot_x(np.deg2rad(rx))
-    c = np.asarray(center, dtype=float)
-    return translation([tx, ty, tz]) @ translation(c) @ make_transform(R, np.zeros(3)) @ translation(-c)
-
-
-def _bounds(max_rot_deg: float, max_trans_mm: float):
-    return [(-max_rot_deg, max_rot_deg)] * 3 + [(-max_trans_mm, max_trans_mm)] * 3
-
-
-def register_global(problem: LC2Problem, max_trans_mm: float = 15.0, max_rot_deg: float = 15.0,
-                    maxiter: int = 80) -> dict:
-    """One shared correction maximising the mean LC2 over all frames of the sweep."""
-    frames = problem.frames
-    center = np.mean([f.init_pose[:3, 3] for f in frames], axis=0)
-
-    def neg_mean_lc2(p):
-        C = correction_matrix(p, center)
-        return -float(np.mean([problem.score(C @ f.init_pose, f.us_polar) for f in frames]))
-
-    res = minimize(neg_mean_lc2, np.zeros(6), method="Powell",
-                   bounds=_bounds(max_rot_deg, max_trans_mm),
-                   options={"maxiter": maxiter, "xtol": 0.5, "ftol": 1e-3})
-    C = correction_matrix(res.x, center)
-    refined = [C @ f.init_pose for f in frames]
-    return {
-        "indices": np.array([f.index for f in frames]),
-        "params": np.asarray(res.x),
-        "correction": C,
-        "refined_poses": np.stack(refined),
-        "lc2_before": np.array([problem.score(f.init_pose, f.us_polar) for f in frames]),
-        "lc2_after": np.array([problem.score(p, f.us_polar) for p, f in zip(refined, frames)]),
-        "inside_before": np.array([problem.coverage(f.init_pose) for f in frames]),
-        "inside_after": np.array([problem.coverage(p) for p in refined]),
-    }
-
-
-def register_per_frame(problem: LC2Problem, max_trans_mm: float = 15.0,
-                       max_rot_deg: float = 15.0, maxiter: int = 60) -> dict:
-    """An independent correction per frame (diagnostic; prone to surface grazing)."""
-    out = {k: [] for k in ("indices", "params", "refined_poses", "lc2_before", "lc2_after",
-                           "inside_before", "inside_after")}
-    for f in problem.frames:
-        center = f.init_pose[:3, 3]
-
-        def neg_lc2(p, f=f, center=center):
-            return -problem.score(correction_matrix(p, center) @ f.init_pose, f.us_polar)
-
-        res = minimize(neg_lc2, np.zeros(6), method="Powell", bounds=_bounds(max_rot_deg, max_trans_mm),
-                       options={"maxiter": maxiter, "xtol": 0.5, "ftol": 1e-3})
-        refined = correction_matrix(res.x, center) @ f.init_pose
-        for k, v in (("indices", f.index), ("params", res.x), ("refined_poses", refined),
-                     ("lc2_before", problem.score(f.init_pose, f.us_polar)),
-                     ("lc2_after", -res.fun), ("inside_before", problem.coverage(f.init_pose)),
-                     ("inside_after", problem.coverage(refined))):
-            out[k].append(v)
-    return {k: np.asarray(v) for k, v in out.items()}
-
-
-# --------------------------------------------------------------------------- results
-def load_registration(path) -> dict:
-    """Load a ``<scan>_lc2.npz`` written by ``scripts/register_lc2.py``."""
-    with np.load(path) as z:
-        return {k: z[k] for k in z.files}
-
-
-def refined_sweep_poses(seq: Sequence, correction: np.ndarray,
-                        T_world_from_cbct: np.ndarray = T_WORLD_FROM_CBCT) -> np.ndarray:
-    """LC2-refined ``T_cbct_from_probe`` (mm) for EVERY frame of a sweep.
-
-    The global correction is one rigid transform per sweep, so it applies to all frames, not
-    only the registered subset.
-    """
-    return np.stack([correction @ probe_pose_cbct(T, T_world_from_cbct) for T in seq.poses])

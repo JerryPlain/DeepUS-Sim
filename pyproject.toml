@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "deepussim"
 version = "0.1.0"
-description = "DeepUS-Sim: robotic ultrasound simulation from CBCT, calibrated against real robot sweeps (LC2 registration, physics + learned renderers, Genesis physics)."
+description = "DeepUS-Sim: robotic ultrasound simulation from CBCT, calibrated against real robot sweeps (joint calibration from the images, physics + learned renderers, Genesis physics)."
 readme = "README.md"
 license = "MIT"
 authors = [{name = "Shijie Zhou"}]
@@ -41,7 +41,7 @@ deepussim = ["sim/assets/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "scripts"]
 
 [tool.ruff]
 line-length = 100

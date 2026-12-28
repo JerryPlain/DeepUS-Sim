@@ -3,10 +3,10 @@
 
     python scripts/generate_trajectories.py --out data/trajectories/tilt.npz
 
-Each LC2-refined sweep is resampled to ``--per-line`` poses and rocked by every
-(lateral, elevation) tilt; poses whose fan leaves the volume (coverage < ``--min-inside``)
-are clipped, and the ``--n-trajectories`` most orientation-novel sweeps are kept. Content
-novelty (1 - NCC to the nearest real pose's CBCT fan) is reported as a check.
+Each training sweep (the test sweeps stay out) is resampled to ``--per-line`` calibrated poses and
+rocked by every (lateral, elevation) tilt; poses whose fan leaves the volume (coverage <
+``--min-inside``) are clipped, and the ``--n-trajectories`` most orientation-novel sweeps are kept.
+Content novelty (1 - NCC to the nearest real pose's CBCT fan) is reported as a check.
 """
 from __future__ import annotations
 
@@ -16,17 +16,16 @@ from pathlib import Path
 
 import numpy as np
 
-from _common import CBCT, FAN, LC2_DIR, TRAJECTORY, write_json
-from deepussim.calib import UsFan
-from deepussim.data import load_volume, natural_key
-from deepussim.lc2 import load_registration
+from _common import CBCT, FAN, TEST_SEQUENCES, TRAJECTORY, sequence_paths, write_json
+from deepussim.calib import Rig, UsFan
+from deepussim.data import load_sequence, load_volume
 from deepussim.reslice import fraction_inside, reslice_polar
 from deepussim.trajectory import TiltConfig, generate_tilt_trajectories, masked_ncc
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--lc2-dir", type=Path, default=LC2_DIR)
+    ap.add_argument("--hold-out", nargs="*", default=list(TEST_SEQUENCES), metavar="SCAN")
     ap.add_argument("--volume", type=Path, default=CBCT)
     ap.add_argument("--fan", type=Path, default=FAN)
     ap.add_argument("--out", type=Path, default=TRAJECTORY)
@@ -42,8 +41,11 @@ def main() -> None:
 
     volume = load_volume(args.volume)
     geom = UsFan.load(args.fan).to_probe_geometry()
-    files = sorted(args.lc2_dir.glob("scan*.npz"), key=natural_key)
-    lines = {f.name.replace("_global", ""): load_registration(f)["refined_poses"] for f in files}
+    rig, lines = Rig(), {}
+    for path in sequence_paths():
+        if path.stem not in args.hold_out:
+            seq = load_sequence(path, rig.image_delay_s)
+            lines[path.stem] = rig.poses_cbct(seq.poses, seq.name)[seq.contact_indices]
 
     def polar(pose):
         return reslice_polar(volume, pose, geom)
@@ -61,7 +63,8 @@ def main() -> None:
         w = csv.DictWriter(fh, fieldnames=list(sweeps[0]))
         w.writeheader()
         w.writerows(sweeps)
-    info = {"n_poses": len(res["poses_cbct_mm"]), "n_sweeps": len(res["selected_candidate_ids"]),
+    info = {"n_candidates": sum(s["n_poses"] for s in sweeps), "n_inside": sum(s["n_valid"] for s in sweeps),
+            "n_poses": len(res["poses_cbct_mm"]), "n_sweeps": len(res["selected_candidate_ids"]),
             "mean_beam_novelty_deg": float(res["beam_novelty_deg"].mean()),
             "mean_content_novelty": float(np.nanmean(res["content_novelty"])),
             "min_inside": float(res["inside_ratio"].min()),

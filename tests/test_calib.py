@@ -2,19 +2,50 @@ import numpy as np
 
 from deepussim.calib import (
     T_EE_FROM_PROBE,
+    T_FLANGE_FROM_EE,
     T_WORLD_FROM_CBCT,
+    T_WORLD_FROM_CBCT_MEASURED,
+    Rig,
     UsFan,
     fit_fan_pixels,
     probe_pose_cbct,
 )
-from deepussim.calib.fan import unwrap_fan
-from deepussim.geometry import invert, is_rigid, make_transform, rot_x
+from deepussim.calib.fan import unwrap_fan, wrap_fan
+from deepussim.geometry import (
+    invert,
+    is_rigid,
+    make_transform,
+    rot_x,
+    rotation_angle_deg,
+    translation,
+)
 
 
-def test_hand_eye_is_45_deg_and_183_mm():
-    assert is_rigid(T_EE_FROM_PROBE)
-    assert np.allclose(T_EE_FROM_PROBE[:3, 3], [0, 0, 0.183])
-    assert np.isclose(np.degrees(np.arctan2(T_EE_FROM_PROBE[1, 0], T_EE_FROM_PROBE[0, 0])), -45.0)
+def test_the_length_of_the_hand_is_counted_once():
+    """The recorded frame already lies 103.4 mm in front of the flange; the probe face is 185 mm from the flange."""
+    assert is_rigid(T_EE_FROM_PROBE) and is_rigid(T_FLANGE_FROM_EE)
+    assert 0.075 < T_EE_FROM_PROBE[2, 3] < 0.090
+    assert np.isclose((T_FLANGE_FROM_EE @ T_EE_FROM_PROBE)[2, 3], 0.1846, atol=1e-3)
+
+
+def test_the_correction_of_the_measured_phantom_pose_is_small():
+    middle = np.array([0.0, 0.0, 0.0, 1.0])
+    assert np.linalg.norm((T_WORLD_FROM_CBCT @ middle - T_WORLD_FROM_CBCT_MEASURED @ middle)[:3]) < 0.015
+    assert rotation_angle_deg(T_WORLD_FROM_CBCT, T_WORLD_FROM_CBCT_MEASURED) < 3.0
+
+
+def test_rig_files(tmp_path):
+    import json
+    from pathlib import Path
+
+    old = Rig.load(Path(__file__).resolve().parents[1] / "configs" / "rig_superseded.json")
+    assert old.image_delay_s == 0.0 and len(old.corrections) == 15
+    pose = make_transform(rot_x(np.pi), [0.5, 0.3, 0.4])[None]
+    assert np.allclose(old.poses_cbct(pose, "scan2"), old.corrections["scan2"] @ old.poses_cbct(pose))
+    rig = Rig()
+    (tmp_path / "rig.json").write_text(json.dumps({"T_ee_from_probe": rig.T_ee_from_probe.tolist(), "image_delay_s": 0.5,
+                                                   "T_world_from_cbct": rig.T_world_from_cbct.tolist()}))
+    assert np.allclose(Rig.load(tmp_path / "rig.json").poses_cbct(pose), [probe_pose_cbct(pose[0])])
 
 
 def test_placement_is_rigid_and_chain_is_mm():
@@ -62,15 +93,31 @@ def test_fan_json_roundtrip(tmp_path, small_fan):
     assert UsFan.load(small_fan.save(tmp_path / "fan.json")) == small_fan
 
 
-def test_skin_seat_moves_faces_onto_the_skin(phantom):
-    from deepussim.calib.seat import seat_offset_mm, skin_depths
-    from deepussim.geometry import translation
+def test_scan_conversion_is_the_inverse_of_unwrapping(small_fan):
+    rows, cols = np.mgrid[0:small_fan.rows, 0:small_fan.cols]
+    image = 0.5 + 0.3 * np.sin(rows / 9.0) * np.cos(cols / 11.0)
+    back = wrap_fan(unwrap_fan(image, small_fan, 300, 200), small_fan)
+    support = small_fan.support_mask()
+    inner = support & np.roll(support, 3, 0) & np.roll(support, -3, 0) & np.roll(support, 3, 1) & np.roll(support, -3, 1)
+    assert np.abs(back - image)[inner].max() < 0.02
+    assert np.all(back[~support] == 0)
+
+
+def test_skin_depths(phantom):
+    from deepussim.calib.skin import skin_depths
 
     volume, _ = phantom                         # body: the volume interior; air outside
     volume.data[:, :, 80:] = 0.0                # "skin" at voxel k = 80 -> z = 32 mm
-    # probes looking down (-z) with their faces at z = 12 mm, i.e. 20 mm inside the body
-    poses = [make_transform(rot_x(np.pi), [x, 0.0, 12.0]) for x in (-5.0, 0.0, 5.0)]
-    assert np.allclose(skin_depths(volume, poses), 20.0, atol=1.0)
-    off = seat_offset_mm(volume, poses)
-    seated = [translation(-off) @ T for T in poses]
-    assert np.allclose(skin_depths(volume, seated), 0.0, atol=1.0)
+    down = [make_transform(rot_x(np.pi), [0.0, 0.0, z]) for z in (12.0, 32.0, 40.0)]
+    assert np.allclose(skin_depths(volume, down), [20.0, 0.0, -8.0], atol=1.0)
+
+
+def test_calibration_numbers_are_the_transforms():
+    from deepussim.calib.joint import ee_from_probe, numbers_from, world_from_cbct
+
+    p = np.array([-3.5, 2.0, 133.0, -3.6, 8.0, 81.0, 0.4, -1.5, 1.0, 5.7, 1.0, 3.3, 0.5])
+    middle = np.array([0.5, 0.4, 0.3])
+    E, W = ee_from_probe(p), world_from_cbct(p, T_WORLD_FROM_CBCT_MEASURED, middle)
+    assert np.allclose(numbers_from(E, W, 0.5, T_WORLD_FROM_CBCT_MEASURED, middle), p, atol=1e-6)
+    assert np.allclose(world_from_cbct(np.zeros(13), T_WORLD_FROM_CBCT_MEASURED, middle), T_WORLD_FROM_CBCT_MEASURED)
+    assert np.allclose(translation(middle)[:3, 3], middle)

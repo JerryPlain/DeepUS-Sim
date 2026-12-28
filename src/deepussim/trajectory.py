@@ -8,9 +8,9 @@ Orientation is the axis with headroom: rocking/fanning the probe at a real conta
 the beam cut new anatomy while
 
 * staying inside the volume     -- the position barely moves (renderable);
-* staying in-distribution       -- the orientation is a *real* pose +- a bounded tilt. The real
-                                   probe presses straight down and does not follow the surface
-                                   normal, so mesh normals are never used;
+* staying in-distribution       -- the orientation is a *real* pose +- a bounded tilt, never one
+                                   that was computed from the surface of the body: a person who
+                                   scans tilts the probe as the anatomy asks for;
 * staying executable            -- each (line, tilt) pair is a continuous fanned sweep.
 
 Novelty is therefore measured in orientation (beam angle to the nearest real poses) and in
@@ -97,7 +97,7 @@ def generate_tilt_trajectories(real_lines: dict[str, np.ndarray], coverage_fn, c
     """Fan/tilt every real scan line and keep the most novel, renderable sweeps.
 
     Args:
-        real_lines: ``{sweep_name: (N, 4, 4) T_cbct_from_probe mm}`` -- the LC2-refined poses.
+        real_lines: ``{sweep_name: (N, 4, 4) T_cbct_from_probe mm}`` -- the calibrated poses.
         coverage_fn: ``pose -> fraction of the fan inside the volume``.
         content_fn: optional ``(pose, real_pose) -> content novelty`` (e.g. 1 - NCC of fans).
 

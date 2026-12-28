@@ -6,7 +6,9 @@ Each bag carries two topics::
     /fr3/state/current_pose  geometry_msgs/PoseStamped  frame 'base'   -> T_base_from_ee (m)
 
 The pose stream (~94 Hz) is denser than the image stream (~15 Hz), so every image is
-matched to the *nearest pose by header stamp*. Dark frames (probe lifted, no acoustic
+matched to the *nearest pose by header stamp*. A picture is stamped when the computer receives it,
+about half a second after the probe took it: :func:`~deepussim.data.sequence.load_sequence` corrects
+that, the file keeps what was recorded. Dark frames (probe lifted, no acoustic
 coupling) are tagged ``contact=False`` -- never silently dropped -- so they remain
 available as negatives.
 

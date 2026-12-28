@@ -129,6 +129,20 @@ def unwrap_fan(image: np.ndarray, fan: FanFit | UsFan, n_ax: int = 512, n_lat: i
     return out.reshape(n_ax, n_lat)
 
 
+def wrap_fan(polar: np.ndarray, fan: UsFan, order: int = 1) -> np.ndarray:
+    """Scan conversion, the inverse of :func:`unwrap_fan`: a polar image onto the display, 0 outside the fan."""
+    from scipy.ndimage import map_coordinates
+
+    n_ax, n_lat = polar.shape
+    r, theta = fan.polar_of_pixels()
+    inside = fan.support_mask()
+    at = [(r[inside] - fan.r0_px) / (fan.r1_px - fan.r0_px) * (n_ax - 1),
+          (theta[inside] / fan.fov_deg + 0.5) * (n_lat - 1)]
+    out = np.zeros(fan.shape, dtype=float)
+    out[inside] = map_coordinates(np.asarray(polar, dtype=float), at, order=order, mode="nearest")
+    return out
+
+
 @dataclass(frozen=True)
 class UsFan:
     """Convex sector of the B-mode display, in pixels, plus the mm/px scale."""

@@ -13,9 +13,13 @@ same probe pose is what makes anatomy masks free.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 import numpy as np
+
+#: the grey window of a CBCT cut, relative to the typical tissue value: air is black, soft tissue mid-grey
+WINDOW = (0.585, 1.35)
 
 
 @dataclass
@@ -54,6 +58,26 @@ class Volume:
     def center_mm(self) -> np.ndarray:
         """World position of the volume centre."""
         return self.voxel_to_mm((np.array(self.shape) - 1) / 2.0)[0]
+
+    # ---- the grey scale of an intensity volume (CBCT values are not Hounsfield units) ----
+    @cached_property
+    def skin_level(self) -> float:
+        """Halfway between air (the minimum) and the median of everything that is not air: above it is body."""
+        v = self.data[::3, ::3, ::3]
+        air = float(self.data.min())
+        return 0.5 * (air + float(np.median(v[v > air + 1e-3])))
+
+    @cached_property
+    def typical_tissue(self) -> float:
+        """Median value inside the body."""
+        v = self.data[::3, ::3, ::3]
+        return float(np.median(v[v > self.skin_level]))
+
+    @property
+    def window(self) -> tuple[float, float]:
+        """One grey window for *every* cut. Stretching each cut by its own percentiles instead would make the same
+        organ change its brightness as soon as a bone comes into view."""
+        return WINDOW[0] * self.typical_tissue, WINDOW[1] * self.typical_tissue
 
 
 def _affine_from_sitk(img) -> np.ndarray:

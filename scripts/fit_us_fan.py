@@ -25,7 +25,7 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=FAN)
     args = ap.parse_args()
 
-    seq = load_sequence(args.sequence)
+    seq = load_sequence(args.sequence, delay_s=0.0)                  # only the pictures matter here
     fan = UsFan.fit(seq.images, seq.contact, args.us_spacing,
                     source=f"{args.sequence.name}//contact_envelope")
     env_mask = fan_mask(contact_envelope(seq.images, seq.contact))
