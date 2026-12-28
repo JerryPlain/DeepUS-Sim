@@ -107,9 +107,9 @@ The data: one abdominal phantom, its CBCT (0.81 mm voxels), and 15 sweeps of a F
 how the probe sits in the hand, nor how late the images arrive, and a ruler finds the phantom only to a few millimetres. These are 13 numbers, and they hold for all sweeps:
 
 ```
-p_cbct  =  T_cbct←world  ·  T_world←hand(t − delay)  ·  T_hand←probe  ·  T_probe←pixel  ·  p_pixel
-             phantom            recorded by the robot          mount           fitted fan
-             6 numbers           1 number: the delay         6 numbers
+p_cbct = T_cbct←world · T_world←hand(t − delay) · T_hand←probe · T_probe←pixel · p_pixel
+           phantom       recorded by the robot       mount        fitted fan
+          6 numbers       1 number: the delay      6 numbers
 ```
 
 The images decide. Vessels, gallbladder and stomach stand out from the tissue around them in the CBCT, and in ultrasound they are dark. The search
