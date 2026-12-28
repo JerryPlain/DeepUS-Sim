@@ -2,8 +2,8 @@
 
 Sampling the label volume (nearest neighbour) at the same pose and on the same fitted fan as
 the CBCT intensity gives a segmentation mask that is pixel-aligned with the US frame -- no
-manual labelling. Alignment to the *US itself* comes from the LC2-refined pose plus the fitted
-fan.
+outlining of single frames. Alignment to the *US itself* comes from the calibrated pose plus the
+fitted fan.
 
 A projected label also claims tissue where the US shows nothing (acoustic shadow, deep
 attenuated field). Masks are therefore **confidence-cropped** ("A1" rule):
@@ -13,8 +13,8 @@ attenuated field). Masks are therefore **confidence-cropped** ("A1" rule):
 * visible organ area   <  ``min_kept_cov``           -> gated (frame dropped: all in shadow);
 * otherwise                                          -> positive frame with the cropped mask.
 
-On this phantom only the liver (12 % of the volume, visible in ~half the frames) and the heart
-are usable US segmentation targets; the other TotalSegmentator classes are never imaged.
+The label itself has to be right: look at it on slices of the CBCT *and* on real frames. Networks
+trained on patients fail on a phantom; ``scripts/outline_organ.py`` outlines an organ from seeds.
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ import numpy as np
 
 from .eval.confidence import confidence_map
 
-LIVER = 2   # TotalSegmentator id in labels.nrrd
+LIVER = 2   # id in data/cbct/liver.nrrd
 
 
 @dataclass

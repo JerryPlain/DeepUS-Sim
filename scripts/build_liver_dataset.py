@@ -5,10 +5,10 @@ Real US (by-sequence train/test split, no frame leakage)::
 
     python scripts/build_liver_dataset.py real
 
-  every frame of every sweep gets its LC2-refined pose (one rigid correction per sweep);
-  near-duplicate frames are removed (keep a frame once the probe moved >= 6 mm or 15 deg);
-  the CBCT liver label is projected onto the US grid and confidence-cropped (see
-  ``deepussim.labels``).
+  takes the frames recorded in contact, at their calibrated poses; near-duplicates are removed
+  (keep a frame once the probe moved >= 6 mm or 15 deg); the CBCT liver label (outlined with
+  ``scripts/outline_organ.py``) is projected onto the US grid and confidence-cropped (see
+  ``deepussim.labels``). ``<split>/look.jpg`` shows the result: look at it.
 
 Generated US (same rule, masks from the render poses)::
 
@@ -24,19 +24,37 @@ from __future__ import annotations
 import argparse
 import csv
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 
-from _common import FAN, LABELS, LC2_DIR, LIVER_SEG, SEQUENCES, lc2_path, sequence_paths, write_json
-from deepussim.calib import UsFan
+from _common import FAN, LABELS, LIVER_SEG, SEQUENCES, TEST_SEQUENCES, sequence_paths, write_json
+from deepussim.calib import Rig, UsFan
 from deepussim.data import load_sequence, load_volume
 from deepussim.labels import LIVER, MaskRule, clean_organ_mask
-from deepussim.lc2 import load_registration, refined_sweep_poses
 from deepussim.reslice import labels_on_us_grid
 from deepussim.trajectory import greedy_keyframes
+from deepussim.viz.display import crop_box, stretch
 
-TEST_SEQUENCES = ("scan2", "scan5", "scan6", "scan11", "scan14")
+
+def look(path: Path, images: list, masks: list, meta: list[dict], support: np.ndarray, n: int = 40) -> None:
+    """A contact sheet: evenly chosen frames, the mask as an outline (nothing drawn: no liver in this frame)."""
+    from PIL import Image, ImageDraw
+    from scipy.ndimage import binary_dilation
+
+    box, w, h = crop_box(support), 270, 232
+    pick = np.linspace(0, len(images) - 1, min(n, len(images))).round().astype(int)
+    page = Image.new("RGB", (8 * w, -(-len(pick) // 8) * (h + 14)))
+    draw = ImageDraw.Draw(page)
+    for k, i in enumerate(pick):
+        rgb = np.repeat((stretch(images[i] / 255.0, support) * 255).astype(np.uint8)[..., None], 3, axis=2)
+        m = np.asarray(masks[i], bool)
+        rgb[binary_dilation(m, iterations=3) & ~m] = (0x66, 0xCC, 0xEE)
+        x, y = k % 8 * w, k // 8 * (h + 14)
+        page.paste(Image.fromarray(rgb[box]).resize((w - 4, h - 4), Image.LANCZOS), (x, y + 14))
+        draw.text((x + 2, y + 1), f"{Path(meta[i]['sequence']).stem} {meta[i]['frame']}", fill=(200, 200, 200))
+    page.save(path, quality=88)
 
 
 def write_split(out: Path, images: list, masks: list, meta: list[dict]) -> None:
@@ -47,31 +65,36 @@ def write_split(out: Path, images: list, masks: list, meta: list[dict]) -> None:
         w = csv.DictWriter(fh, fieldnames=list(meta[0]))
         w.writeheader()
         w.writerows(meta)
+    look(out / "look.jpg", images, masks, meta, UsFan.load(FAN).support_mask())
     npos = sum(m["is_positive"] for m in meta)
     print(f"{out.name}: {len(meta)} frames ({npos} positive / {len(meta) - npos} negative)")
 
 
 def build_real(args, labels, fan, rule) -> None:
-    split = {"train": ([], [], []), "test": ([], [], [])}
+    rig, split = Rig(), {"train": ([], [], []), "test": ([], [], [])}
     for path in sequence_paths(args.sequences_dir):
-        reg = lc2_path(args.lc2_dir, path.stem)
-        if reg is None:
-            continue
-        seq = load_sequence(path)
-        poses = refined_sweep_poses(seq, load_registration(reg)["correction"])
+        seq = load_sequence(path, rig.image_delay_s)
+        idx = seq.contact_indices
+        poses = rig.poses_cbct(seq.poses[idx], path.stem)
+        keep = greedy_keyframes(poses, args.dt_mm, args.dr_deg)
+
+        def decide(k, seq=seq, idx=idx, poses=poses):
+            return clean_organ_mask(seq.images[idx[k]], labels_on_us_grid(labels, poses[k], fan) == LIVER, rule)
+
+        with ThreadPoolExecutor(args.jobs) as pool:
+            decided = list(pool.map(decide, keep))
         imgs, masks, meta = split["test" if path.stem in TEST_SEQUENCES else "train"]
-        n0 = len(meta)
-        for j in greedy_keyframes(poses, args.dt_mm, args.dr_deg):
-            organ = labels_on_us_grid(labels, poses[j], fan) == LIVER
-            d = clean_organ_mask(seq.images[j], organ, rule)
+        gated = 0
+        for k, d in zip(keep, decided):
             if d.mask is None:
+                gated += 1
                 continue
-            imgs.append(seq.images[j])
+            imgs.append(seq.images[idx[k]])
             masks.append(d.mask)
-            meta.append({"sequence": path.name, "frame": int(j), "is_positive": int(d.decision == "positive"),
-                         "organ_cov": round(d.organ_cov, 4), "conf_in_organ": round(d.conf_in_organ, 4),
-                         "decision": d.decision})
-        print(f"{path.name}: {len(meta) - n0} frames", flush=True)
+            meta.append({"sequence": path.name, "frame": int(seq.recorded_index[idx[k]]),
+                         "is_positive": int(d.decision == "positive"), "organ_cov": round(d.organ_cov, 4),
+                         "conf_in_organ": round(d.conf_in_organ, 4), "decision": d.decision})
+        print(f"{path.name}: {len(keep) - gated} frames, {gated} left out (liver in the shadow)", flush=True)
     for name, (imgs, masks, meta) in split.items():
         write_split(args.out / name, imgs, masks, meta)
     write_json(args.out / "split.json", {"test_sequences": TEST_SEQUENCES, "rule": vars(rule),
@@ -90,10 +113,12 @@ def build_generated(args, labels, fan, rule) -> None:
         shutil.copy(args.reuse_masks / "meta.csv", out / "meta.csv")
         print(f"{out.name}: {len(meta)} frames, masks reused from {args.reuse_masks}")
         return
+    us, poses = rd["generated_us"], rd["poses_cbct_mm"]
+    with ThreadPoolExecutor(args.jobs) as pool:
+        decided = list(pool.map(lambda i: clean_organ_mask(us[i], labels_on_us_grid(labels, poses[i], fan) == LIVER, rule),
+                                range(len(poses))))
     imgs, masks, meta = [], [], []
-    for i, pose in enumerate(rd["poses_cbct_mm"]):
-        organ = labels_on_us_grid(labels, pose, fan) == LIVER
-        d = clean_organ_mask(rd["generated_us"][i], organ, rule)
+    for i, d in enumerate(decided):
         if d.mask is None:
             continue
         imgs.append(gen[i])
@@ -111,11 +136,11 @@ def main() -> None:
     ap.add_argument("--name", default="gen", help="generated: output split name")
     ap.add_argument("--reuse-masks", type=Path, help="generated: copy frames + masks from this split")
     ap.add_argument("--sequences-dir", type=Path, default=SEQUENCES)
-    ap.add_argument("--lc2-dir", type=Path, default=LC2_DIR)
     ap.add_argument("--labels", type=Path, default=LABELS)
     ap.add_argument("--fan", type=Path, default=FAN)
     ap.add_argument("--dt-mm", type=float, default=6.0)
     ap.add_argument("--dr-deg", type=float, default=15.0)
+    ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--out", type=Path, default=LIVER_SEG)
     args = ap.parse_args()
 
