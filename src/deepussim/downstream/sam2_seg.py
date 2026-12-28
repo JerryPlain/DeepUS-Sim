@@ -15,14 +15,15 @@ Requires ``torch`` and ``sam2`` (``pip install git+https://github.com/facebookre
 """
 from __future__ import annotations
 
+import copy
 import csv
+import math
 from pathlib import Path
 
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.utils.data import Dataset
 
 IMG_SIZE = 1024          # SAM2 encoder input
 LOSS_RES = 256           # decoder output / loss resolution
@@ -39,34 +40,41 @@ def preprocess(images: torch.Tensor) -> torch.Tensor:
     return (x.repeat(1, 3, 1, 1) - IMAGENET_MEAN) / IMAGENET_STD
 
 
-class LiverSet(Dataset):
-    """US frame -> (SAM2 input, low-res mask for the loss, full-res mask for evaluation)."""
+class LiverSet:
+    """One split: the frames and their masks, and every frame once through the frozen encoder."""
 
     def __init__(self, root: Path, split: str, indices=None):
         root = Path(root)
-        self.images = np.load(root / split / "images.npy")
-        self.masks = np.load(root / split / "masks.npy")
-        self.meta = list(csv.DictReader((root / split / "meta.csv").open()))
-        self.idx = np.arange(len(self.images)) if indices is None else np.asarray(indices)
+        meta = list(csv.DictReader((root / split / "meta.csv").open()))
+        idx = np.arange(len(meta)) if indices is None else np.asarray(indices)
+        images, masks = (np.load(root / split / f, mmap_mode="r") for f in ("images.npy", "masks.npy"))
+        self.images, self.masks = (np.stack([x[i] for i in idx]) for x in (images, masks))
+        self.meta = [meta[i] for i in idx]
+        self.features = self.low = None
 
     def __len__(self) -> int:
-        return len(self.idx)
+        return len(self.images)
 
-    def __getitem__(self, i: int):
-        j = int(self.idx[i])
-        img = preprocess(torch.from_numpy(self.images[j])[None])[0]
-        m = torch.from_numpy(self.masks[j].astype(np.float32))
-        m_low = F.interpolate(m[None, None], size=(LOSS_RES, LOSS_RES), mode="nearest")[0, 0]
-        return img, m_low, m, j
+    def encode(self, embed, device: str, batch: int = 8) -> LiverSet:
+        """The features (the encoder is frozen, so once is enough) and the masks at the resolution of the loss."""
+        self.features = encode(embed, self.images, device, batch)
+        self.low = F.interpolate(torch.from_numpy(self.masks.astype(np.float32))[:, None], size=(LOSS_RES, LOSS_RES),
+                                 mode="nearest").to(device)
+        return self
 
 
-def limited_indices(root: Path, n_pos: int, n_neg: int, seed: int) -> np.ndarray:
-    """Seeded subset of the train split: ``n_pos`` liver-positive + ``n_neg`` negative frames."""
+def limited_indices(root: Path, n_pos: int, n_neg: int, seed: int, val_sweeps: int = 2) -> tuple[np.ndarray, np.ndarray]:
+    """A small real training set and the frames that watch over it, both from the train split.
+
+    The seed sets ``val_sweeps`` whole sweeps aside; from the others it draws ``n_pos`` frames with the liver and
+    ``n_neg`` without.
+    """
     meta = list(csv.DictReader((Path(root) / "train" / "meta.csv").open()))
-    pos = np.array([i for i, r in enumerate(meta) if int(r["is_positive"]) == 1])
-    neg = np.array([i for i, r in enumerate(meta) if int(r["is_positive"]) == 0])
+    sweep, positive = np.array([r["sequence"] for r in meta]), np.array([int(r["is_positive"]) == 1 for r in meta])
     rng = np.random.default_rng(seed)
-    return np.concatenate([rng.permutation(pos)[:n_pos], rng.permutation(neg)[:min(n_neg, len(neg))]])
+    aside = np.isin(sweep, rng.permutation(np.unique(sweep[positive]))[:val_sweeps])
+    pos, neg = (rng.permutation(np.flatnonzero(which & ~aside)) for which in (positive, ~positive))
+    return np.concatenate([pos[:n_pos], neg[:n_neg]]), np.flatnonzero(aside)
 
 
 class SegHead(nn.Module):
@@ -110,18 +118,62 @@ def dice_loss(logits: torch.Tensor, target: torch.Tensor, eps: float = 1.0) -> t
     return (1 - (2 * inter + eps) / (p.sum((1, 2, 3)) + target.sum((1, 2, 3)) + eps)).mean()
 
 
-@torch.no_grad()
-def predict(embed, head: SegHead, img: torch.Tensor, out_shape) -> torch.Tensor:
-    """Binary full-resolution prediction for a batch of preprocessed images."""
-    logit = F.interpolate(head(embed(img)), size=out_shape, mode="bilinear", align_corners=False)
-    return (torch.sigmoid(logit)[:, 0] > 0.5).float()
+def train_head(features: torch.Tensor, low: torch.Tensor, steps: int, batch: int = 8, lr: float = 1e-3,
+               score=None, every: int = 50) -> SegHead:
+    """Train a new head on encoded frames: BCE + soft Dice, the learning rate falls to zero along a cosine.
+
+    ``score(step, mean loss, head)`` is called every ``every`` steps, and the state with the highest value is
+    returned: on a few frames a head soon learns them by heart. Judge it on frames that are neither trained on nor
+    tested on. Without ``score`` the last state is returned.
+    """
+    head = SegHead(features.shape[1]).to(features.device)
+    opt = torch.optim.AdamW(head.parameters(), lr=lr, weight_decay=1e-4)
+    rate = torch.optim.lr_scheduler.LambdaLR(
+        opt, lambda s: min(1.0, (s + 1) / (0.05 * steps)) * 0.5 * (1 + math.cos(math.pi * s / steps)))
+    order, at, total, best, kept = torch.randperm(len(features)), 0, 0.0, -math.inf, None
+    for step in range(1, steps + 1):
+        if at + batch > len(order):
+            order, at = torch.randperm(len(features)), 0
+        pick = order[at: at + batch].to(features.device)
+        at += batch
+        head.train()
+        with torch.autocast(features.device.type, torch.bfloat16, enabled=features.is_cuda):
+            logit = head(features[pick])
+        logit = logit.float()
+        loss = F.binary_cross_entropy_with_logits(logit, low[pick]) + dice_loss(logit, low[pick])
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        rate.step()
+        total += float(loss.detach())
+        if step % every == 0:
+            head.eval()
+            now = -math.inf if score is None else score(step, total / every, head)
+            if now > best:
+                best, kept = now, copy.deepcopy(head.state_dict())
+            total = 0.0
+    if kept is not None:
+        head.load_state_dict(kept)
+    return head.eval()
 
 
 @torch.no_grad()
-def encode_pooled(embed, images: np.ndarray, device: str, batch: int = 16) -> np.ndarray:
+def predict(head: SegHead, features: torch.Tensor, out_shape, batch: int = 16) -> np.ndarray:
+    """Boolean masks at full resolution, ``(N, H, W)``."""
+    out = [F.interpolate(head(f), size=out_shape, mode="bilinear", align_corners=False)[:, 0] > 0
+           for f in features.split(batch)]
+    return torch.cat(out).cpu().numpy()
+
+
+@torch.no_grad()
+def encode(embed, images: np.ndarray, device: str, batch: int = 8) -> torch.Tensor:
+    """SAM2 ``vision_features`` of every image, ``(N, 256, 64, 64)``."""
+    return torch.cat([embed(preprocess(torch.from_numpy(np.asarray(images[s:s + batch]))).to(device)).float()
+                      for s in range(0, len(images), batch)])
+
+
+@torch.no_grad()
+def encode_pooled(embed, images: np.ndarray, device: str, batch: int = 8) -> np.ndarray:
     """Globally pooled SAM2 features ``(N, 256)`` -- the feature space of the C2ST."""
-    feats = []
-    for s in range(0, len(images), batch):
-        x = preprocess(torch.from_numpy(np.asarray(images[s:s + batch])))
-        feats.append(embed(x.to(device)).mean((2, 3)).cpu().numpy())
-    return np.concatenate(feats)
+    return np.concatenate([encode(embed, images[s:s + batch], device, batch).mean((2, 3)).cpu().numpy()
+                           for s in range(0, len(images), batch)])
