@@ -140,13 +140,15 @@
                       <geom name="fr3_link7_collision" class="collision" mesh="link7_coll"/>
                       <site name="attachment_site" pos="0 0 0.107"/>
                       <!-- deepussim: real US probe (convex_model_stl.stl) rigidly mounted at
-                           the flange. Mesh frame: origin at the mount end, +z to the tip
-                           (~0.18 m long), so it sits along link7 +z from the attachment site.
+                           the flange. Mesh frame: origin at the mount end, +z to the face
+                           (0.1803 m), +x along the array. Its pose is the calibrated mount
+                           (deepussim.calib.rig): the middle of the face is the origin of the
+                           probe frame, +x the +x of the image (tests/test_sim_assets.py).
                            MuJoCo collides via the convex hull. -->
                       <geom name="us_probe_visual" class="visual" type="mesh" mesh="us_probe"
-                            pos="0 0 0.107" material="black"/>
-                      <geom name="us_probe_collision" class="collision" type="mesh"
-                            mesh="us_probe" pos="0 0 0.107"/>
+                            pos="0.01412 0.01053 0.11166" quat="0.719088 -0.016505 -0.026492 0.694217" material="black"/>
+                      <geom name="us_probe_collision" class="collision" type="mesh" mesh="us_probe"
+                            pos="0.01412 0.01053 0.11166" quat="0.719088 -0.016505 -0.026492 0.694217"/>
                     </body>
                   </body>
                 </body>

@@ -5,10 +5,11 @@ force*. Genesis works in metres in the robot/world frame; poses are bridged to t
 frame (mm) by the placement in :mod:`deepussim.calib.rig`.
 
 Robot model: the vendored MuJoCo-Menagerie FR3 (Apache-2.0, ``assets/franka_fr3``). It ends
-at ``fr3_link7``; the flange (what the rosbag pose and the hand-eye refer to) sits 0.107 m
-further along +z, where the probe mesh (convex hull of the real probe shell) is mounted.
-IK therefore drives ``fr3_link7`` with ``probe_offset = trans(0, 0, 0.107) . T_EE_FROM_PROBE``
--- which reaches the real recorded poses to ~7 mm.
+at ``fr3_link7``; the flange sits 0.107 m further along +z. The recorded poses are those of the
+Franka *hand* frame, which starts at the flange, so IK drives ``fr3_link7`` with
+``probe_offset = trans(0, 0, 0.107) . T_FLANGE_FROM_EE . T_EE_FROM_PROBE``. The mesh of the probe
+(convex hull of the real shell) sits in the MJCF where this chain puts it: the middle of its face at
+the origin of the probe frame, its wide side along the image.
 
 Genesis is imported lazily, so the rest of the package never needs it.
 """
@@ -19,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..calib.rig import T_EE_FROM_PROBE
+from ..calib.rig import T_EE_FROM_PROBE, T_FLANGE_FROM_EE
 from ..geometry import compose, invert, mat_to_quat, pose_from_pos_quat, translation
 
 FR3_MJCF = Path(__file__).resolve().parent / "assets" / "franka_fr3" / "fr3.xml"
@@ -36,6 +37,24 @@ def require_genesis():
     return gs
 
 
+def outer_surface(path, faces: int, cache_dir) -> Path:
+    """The outer skin of a segmented body (its largest connected part), simplified; kept in ``cache_dir``.
+
+    A surface exported from a thresholded CBCT also holds thousands of small shells inside the body.
+    """
+    import trimesh
+
+    path = Path(path)
+    out = Path(cache_dir) / f"{path.stem}_outer_{faces // 1000}k.stl"
+    if not out.exists():
+        mesh = max(trimesh.load(path).split(only_watertight=False), key=lambda m: len(m.faces))
+        if len(mesh.faces) > faces:
+            mesh = mesh.simplify_quadric_decimation(face_count=faces)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        mesh.export(out)
+    return out
+
+
 def _np(x) -> np.ndarray:
     for attr in ("detach", "cpu"):
         if hasattr(x, attr):
@@ -46,13 +65,15 @@ def _np(x) -> np.ndarray:
 @dataclass
 class SceneConfig:
     backend: str = "gpu"
-    phantom_mesh: str | None = None            # surface mesh; None -> a box phantom
+    phantom_mesh: str | None = None            # closed surface (see outer_surface); None -> a box phantom
     phantom_scale: float = 0.001               # mm mesh -> m
     phantom_pos: tuple = (0.55, 0.0, 0.04)
     phantom_quat: tuple = (1.0, 0.0, 0.0, 0.0)  # wxyz
     phantom_size: tuple = (0.2, 0.2, 0.08)     # box phantom (m)
+    # touch the skin itself: Genesis would take the convex hull, which stands 5 mm off it where we scanned
+    phantom_collision: dict = field(default_factory=lambda: dict(convexify=False, decimate_face_num=20000))
     dt: float = 1e-2
-    contact_timeconst: float | None = 3.0      # soft, tissue-like contact -> few-N forces
+    contact_timeconst: float | None = 0.5      # soft contact: 5 N press the probe 2 mm deep, as in the real phantom
     phantom_color: tuple | None = None         # RGB in [0, 1]; None = Genesis default
     show_viewer: bool = False
     camera_pos: tuple = (1.4, -1.0, 0.9)
@@ -62,7 +83,7 @@ class SceneConfig:
     vis: dict | None = None                    # gs.options.VisOptions fields (display only), e.g. shadow
     ee_link: str = "fr3_link7"
     probe_offset: np.ndarray = field(
-        default_factory=lambda: compose(translation([0.0, 0.0, 0.107]), T_EE_FROM_PROBE))
+        default_factory=lambda: compose(translation([0.0, 0.0, 0.107]), T_FLANGE_FROM_EE, T_EE_FROM_PROBE))
     home_qpos: np.ndarray = field(default_factory=lambda: FR3_HOME.copy())
 
 
@@ -93,7 +114,7 @@ class UltrasoundScene:
         self._scene.add_entity(gs.morphs.Plane())
         if c.phantom_mesh:
             morph = gs.morphs.Mesh(file=c.phantom_mesh, fixed=True, scale=c.phantom_scale,
-                                   pos=c.phantom_pos, quat=c.phantom_quat, align=False)
+                                   pos=c.phantom_pos, quat=c.phantom_quat, align=False, **c.phantom_collision)
         else:
             morph = gs.morphs.Box(size=c.phantom_size, pos=c.phantom_pos, quat=c.phantom_quat,
                                   fixed=True)
@@ -118,7 +139,7 @@ class UltrasoundScene:
             self._scene.step()
 
     def set_probe_pose(self, T_world_from_probe: np.ndarray) -> None:
-        """IK the flange so the probe lands on ``T_world_from_probe`` (m)."""
+        """IK the arm so the probe lands on ``T_world_from_probe`` (m)."""
         T_ee = compose(np.asarray(T_world_from_probe, float), invert(self.cfg.probe_offset))
         q = _np(self._robot.inverse_kinematics(link=self._ee, pos=T_ee[:3, 3],
                                                quat=mat_to_quat(T_ee[:3, :3])))

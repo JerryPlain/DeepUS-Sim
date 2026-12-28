@@ -5,10 +5,10 @@
     python scripts/generate_dataset.py --renderer physics --out data/dataset/physics
 
     # with the learned renderer
-    python scripts/generate_dataset.py --renderer cut --ckpt runs/cut_paired/generator.pt \\
+    python scripts/generate_dataset.py --renderer cut --ckpt runs/cut/generator.pt \\
         --out data/dataset/cut
 
-    # with physics (GPU, Genesis): the FR3 drives to every pose and force-servos to ~5 N;
+    # with contact physics (Genesis): the FR3 drives to every pose and presses with about 5 N;
     # only poses that are reached AND in contact are written, at the achieved pose
     python scripts/generate_dataset.py --renderer physics --sim \\
         --mesh data/cbct/phantom_surface.stl --out data/dataset/physics_sim
@@ -32,15 +32,15 @@ from deepussim.render.physics import render_display
 from deepussim.scaleup import generate_dataset
 
 
-def make_renderer(name: str, ckpt: Path | None, depth_mm: float, support: np.ndarray):
+def make_renderer(name: str, ckpt: Path | None, fan: UsFan):
     if name == "physics":
-        return lambda sector: render_display(sector, depth_mm, support=support)
+        return lambda cut: render_display(cut, fan)
     from deepussim.render.neural import NeuralRenderer
 
     net = NeuralRenderer(ckpt)
     if name == "cut":
         return net
-    return lambda sector: net(render_display(sector, depth_mm, support=support))   # physics-refined
+    return lambda cut: net(render_display(cut, fan))                 # physics-refined
 
 
 def main() -> None:
@@ -51,12 +51,12 @@ def main() -> None:
     ap.add_argument("--volume", type=Path, default=CBCT)
     ap.add_argument("--labels", type=Path, default=LABELS)
     ap.add_argument("--fan", type=Path, default=FAN)
-    ap.add_argument("--depth-mm", type=float, default=93.0)
     ap.add_argument("--n", type=int, default=None, help="use at most n poses")
     ap.add_argument("--out", type=Path, default=DATA / "dataset")
     sim = ap.add_argument_group("physics simulation (Genesis)")
     sim.add_argument("--sim", action="store_true")
     sim.add_argument("--mesh", type=Path, help="phantom surface STL in CBCT mm")
+    sim.add_argument("--backend", choices=("cpu", "gpu"), default="gpu")
     sim.add_argument("--force-n", type=float, default=5.0)
     sim.add_argument("--viewer", action="store_true")
     args = ap.parse_args()
@@ -70,16 +70,15 @@ def main() -> None:
     if args.sim:
         if args.mesh is None:
             ap.error("--sim needs --mesh")
-        from deepussim.sim import SceneConfig, UltrasoundScene
+        from deepussim.sim import SceneConfig, UltrasoundScene, outer_surface
 
         T = T_WORLD_FROM_CBCT          # the phantom sits where the reslicer assumes it is
         scene = UltrasoundScene(SceneConfig(
-            phantom_mesh=str(args.mesh), phantom_pos=tuple(T[:3, 3]),
-            phantom_quat=tuple(mat_to_quat(T[:3, :3])), show_viewer=args.viewer)).build()
+            backend=args.backend, phantom_mesh=str(outer_surface(args.mesh, 20_000, args.out / ".cache")),
+            phantom_pos=tuple(T[:3, 3]), phantom_quat=tuple(mat_to_quat(T[:3, :3])), show_viewer=args.viewer)).build()
         scene.reset()
 
-    counts = generate_dataset(args.out, volume, poses, fan,
-                              make_renderer(args.renderer, args.ckpt, args.depth_mm, fan.support_mask()),
+    counts = generate_dataset(args.out, volume, poses, fan, make_renderer(args.renderer, args.ckpt, fan),
                               labels=labels, scene=scene, force_target_n=args.force_n,
                               meta={"renderer": args.renderer, "trajectory": str(args.trajectory)})
     print(counts)

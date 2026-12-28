@@ -35,8 +35,8 @@ def tissue_coverage(sector: np.ndarray, support: np.ndarray) -> float:
 def pose_convergence(T_target: np.ndarray, T_achieved: np.ndarray) -> tuple[float, float, float]:
     """``(lateral_mm, |axial|_mm, rot_deg)`` miss of an achieved pose (m) w.r.t. its target.
 
-    The servo presses along the target axial on purpose, so only the *lateral* and rotational
-    miss must be small; the axial component is allowed a wide tolerance.
+    The servo moves the probe along the target's axis on purpose, so that part may be larger: a rigid
+    face, 60 mm wide and tilted by 20 degrees, stands on its edge with its middle 10 mm above the skin.
     """
     T_target, T_achieved = np.asarray(T_target, float), np.asarray(T_achieved, float)
     axial = T_target[:3, 2] / (np.linalg.norm(T_target[:3, 2]) + 1e-12)
@@ -52,7 +52,7 @@ def generate_dataset(out_dir, volume: Volume, poses_cbct_mm: Sequence[np.ndarray
                      labels: Volume | None = None, scene=None,
                      T_world_from_cbct: np.ndarray = T_WORLD_FROM_CBCT,
                      force_target_n: float = 5.0, reach_lateral_mm: float = 8.0,
-                     reach_axial_mm: float = 40.0, reach_rot_deg: float = 10.0,
+                     reach_axial_mm: float = 15.0, reach_rot_deg: float = 10.0,
                      min_coverage: float = 0.05, meta: dict | None = None) -> dict:
     """Write one :class:`Sample` per accepted pose. Returns the counts per outcome."""
     from tqdm import tqdm

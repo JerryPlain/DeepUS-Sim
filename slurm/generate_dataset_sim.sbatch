@@ -5,7 +5,7 @@
 #SBATCH --time=08:00:00
 #SBATCH --output=logs/%x_%j.out
 # Scale-up with Genesis physics (contact force). Runs inside the container by default.
-#   RENDERER=cut CKPT=runs/cut_paired/generator.pt sbatch slurm/generate_dataset_sim.sbatch
+#   RENDERER=cut CKPT=runs/cut/generator.pt sbatch slurm/generate_dataset_sim.sbatch
 set -euo pipefail
 mkdir -p logs
 ${RUNNER:-apptainer/run.sh} python scripts/generate_dataset.py --sim \

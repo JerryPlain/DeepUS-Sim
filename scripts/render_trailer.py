@@ -3,15 +3,15 @@
 
 One continuous take, 15 s:
 
-    0 - 6.5 s    the simulation alone. The FR3 in Genesis replays a recorded, LC2-registered sweep
+    0 - 6.5 s    the simulation alone. The FR3 in Genesis replays a recorded sweep
                  (``--sequence``) over the phantom surface built from its CBCT, force-servoed onto
                  the skin; the camera circles the scene once and comes down to the side the real
                  set-up was filmed from
     6.5 - 7.4 s  the real robot slides in beside it: a phone video of data collection from that side
                  (not the same sweep)
     10 - 10.7 s  below the simulation, at the sweep's current recorded frame: the CBCT resliced on the
-                 US display grid, the physics-based US of that slice, the learned (CUT) US, and the
-                 real B-mode recorded there
+                 US display grid, the physics-based US of that slice, the same after the learned
+                 refinement (or the CUT US, ``--renderer cut``), and the real B-mode recorded there
 
 The sweep keeps its recorded timing; Genesis takes 5 ms steps, 6 per frame at 30 fps and 3 at 60. Display-only: colours,
 the backdrop, the camera, the US plane drawn where it cuts the body (the CBCT there, perspective-
@@ -19,7 +19,7 @@ mapped from the probe pose the robot reached, drawn over the body) and the probe
 Captions sit in the letterbox bars.
 
     python scripts/render_trailer.py --mesh data/cbct/phantom_surface.stl --real-video real.mov \\
-        --cut runs/cut_paired/generator.pt --out docs/assets/trailer       # a GPU node adds shadows
+        --ckpt runs/physics_refined/generator.pt --out docs/assets/trailer       # a GPU node adds shadows
 
 writes ``<out>.mp4`` (1920 x 1080, or 3840 x 2160 with ``--scale 2``; 30 or 60 fps), ``<out>.gif`` (the picture only, for the README) and a
 still ``<out>.png``. ``--preview T [T ...]`` renders a sheet of those frames instead.
@@ -37,14 +37,14 @@ from PIL import Image, ImageDraw, ImageFont
 from scipy.ndimage import binary_dilation
 from scipy.spatial.transform import Rotation, Slerp
 
-from _common import CBCT, FAN, LC2_DIR, SEQUENCES, lc2_path
-from deepussim.calib import T_WORLD_FROM_CBCT, UsFan
+from _common import CBCT, FAN, SEQUENCES
+from deepussim.calib import T_WORLD_FROM_CBCT, Rig, UsFan
 from deepussim.data import load_sequence, load_volume
 from deepussim.geometry import mat_to_quat, mm_to_meters
-from deepussim.lc2 import load_registration, refined_sweep_poses
 from deepussim.render.physics import render_display
 from deepussim.reslice import cbct_on_us_grid
-from render_scan_animation import SKIN, TABLE, simplified_mesh, world_bounds
+from deepussim.viz.display import crop_box, stretch
+from render_scan_animation import SKIN, TABLE, world_bounds
 
 #: the 1080p layout (pixels); ``--scale 2`` doubles every size for 4K
 BASE = dict(W=1920, H=1080, BAR=132, GAP=12, STRIP_H=236)
@@ -61,7 +61,8 @@ CAM_START, CAM_SIDE, CAM_END = (256.0, 1.95, 1.05), (-104.0, 1.42, 0.38), (-95.0
 CAPTIONS = [(0.4, 6.3, "a recorded robot sweep, replayed in Genesis on the phantom built from its CBCT"),
             (6.8, 9.9, "the real robot collecting data, filmed from the same side"),
             (10.4, 14.6, "what the probe sees at the recorded pose: two simulators next to the real B-mode")]
-PANEL_LABELS = ("CBCT on the US plane", "physics-based US", "learned US (CUT)", "real B-mode")
+PANEL_LABELS = {"cbct": "CBCT on the US plane", "physics": "physics-based US", "cut": "learned US (CUT)",
+                "physics-refined": "physics-refined US", "real": "real B-mode"}
 
 
 def smooth(x):
@@ -110,15 +111,6 @@ def homography(src: np.ndarray, dst: np.ndarray) -> list[float]:
     return np.linalg.solve(np.array(A, float), np.array(b, float)).tolist()
 
 
-def stretch(img, support, hi=99.5):
-    return np.clip(img / max(np.percentile(img[support], hi), 1e-6), 0, 1) * support
-
-
-def window(img, support, lo=2.0, hi=99.5):
-    a, b = np.percentile(img[support], [lo, hi])
-    return np.clip((img - a) / max(b - a, 1e-6), 0, 1) * support
-
-
 def crop_to(img: Image.Image, aspect: float) -> Image.Image:
     """The centred crop of ``img`` with width / height = ``aspect``."""
     w, h = img.size
@@ -130,14 +122,13 @@ def crop_to(img: Image.Image, aspect: float) -> Image.Image:
 
 
 class Sweep:
-    """A recorded sweep: registered probe poses (CBCT mm) and their times, interpolated."""
+    """A recorded sweep: calibrated probe poses (CBCT mm) and their times, interpolated."""
 
-    def __init__(self, name: str, lc2_dir: Path, sequences: Path):
+    def __init__(self, name: str, sequences: Path):
         self.seq = load_sequence(sequences / f"{name}.npz")
-        reg = load_registration(lc2_path(lc2_dir, name))
         idx = self.seq.contact_indices
         self.frames = idx
-        self.poses = refined_sweep_poses(self.seq, reg["correction"])[idx]
+        self.poses = Rig().poses_cbct(self.seq.poses, name)[idx]
         stamps = np.asarray(self.seq.extra["stamps"], float)[idx]
         self.t = stamps - stamps[0]
         self._slerp = Slerp(self.t, Rotation.from_matrix(self.poses[:, :3, :3]))
@@ -170,7 +161,8 @@ def main() -> None:
     ap.add_argument("--sequence", default="scan11")
     ap.add_argument("--mesh", type=Path, required=True, help="phantom surface STL (CBCT mm)")
     ap.add_argument("--real-video", type=Path, required=True, help="video of the real robot (portrait)")
-    ap.add_argument("--cut", type=Path, default=None, help="CUT generator.pt: adds the learned-US panel")
+    ap.add_argument("--renderer", choices=("cut", "physics-refined"), default="physics-refined")
+    ap.add_argument("--ckpt", type=Path, default=None, help="generator.pt of that renderer: adds the learned-US panel")
     ap.add_argument("--force-n", type=float, default=5.0, help="contact force to hold (N)")
     ap.add_argument("--fov", type=float, default=34.0)
     ap.add_argument("--supersample", type=float, default=1.5)
@@ -184,7 +176,6 @@ def main() -> None:
                     help="render only the frames at these times (s), as a sheet")
     ap.add_argument("--volume", type=Path, default=CBCT)
     ap.add_argument("--sequences", type=Path, default=SEQUENCES)
-    ap.add_argument("--lc2-dir", type=Path, default=LC2_DIR)
     ap.add_argument("--fan", type=Path, default=FAN)
     ap.add_argument("--gif-width", type=int, default=600)
     ap.add_argument("--gif-fps", type=float, default=10.0)
@@ -194,7 +185,7 @@ def main() -> None:
     import imageio_ffmpeg
     from matplotlib import font_manager
 
-    from deepussim.sim import SceneConfig, UltrasoundScene
+    from deepussim.sim import SceneConfig, UltrasoundScene, outer_surface
 
     # ---- layout --------------------------------------------------------------------------------
     S, FPS = args.scale, args.fps
@@ -210,47 +201,47 @@ def main() -> None:
     res = (int(W * ss), int(PH * ss))                     # the simulation is rendered full-frame
 
     # ---- data ----------------------------------------------------------------------------------
-    sweep = Sweep(args.sequence, args.lc2_dir, args.sequences)
+    sweep = Sweep(args.sequence, args.sequences)
     if sweep.t[-1] < SECONDS:
         raise SystemExit(f"{args.sequence} lasts {sweep.t[-1]:.1f} s; the trailer needs {SECONDS:.0f} s")
     volume, fan = load_volume(args.volume), UsFan.load(args.fan)
     support = fan.support_mask()
-    rows, cols = np.flatnonzero(support.any(1)), np.flatnonzero(support.any(0))
-    r0, c0 = max(rows[0] - 3, 0), max(cols[0] - 3, 0)
-    r1, c1 = min(rows[-1] + 4, support.shape[0]), min(cols[-1] + 4, support.shape[1])
-    box = (slice(r0, r1), slice(c0, c1))
+    box = crop_box(support, 3)
+    r0, c0 = box[0].start, box[1].start
+    r1, c1 = min(box[0].stop, support.shape[0]), min(box[1].stop, support.shape[1])
     grid = fan.pixel_grid_probe_mm().reshape(4, *fan.shape)               # probe-frame mm per pixel
     corners_probe = np.stack([grid[:, r, c] for r, c in ((r0, c0), (r0, c1 - 1), (r1 - 1, c1 - 1), (r1 - 1, c0))])
     corners_probe[:, :3] /= 1000.0
     times = args.preview if args.preview is not None else np.arange(0, SECONDS, 1 / FPS)
     used = sorted({sweep.frame_at(t) for t in times})
     strip_used = {sweep.frame_at(t) for t in times if t >= STRIP[0]}
-    n_panels = 4 if args.cut else 3
+    shown = [k for k in PANEL_LABELS if k in ("cbct", "physics", "real") or (args.ckpt and k == args.renderer)]
+    n_panels = len(shown)
     aspect = (c1 - c0) / (r1 - r0)
     panel_h = STRIP_H - 30 * S
     panel_w = round(panel_h * aspect)
     fit = (left_w - 48 * S - (n_panels - 1) * 2 * GAP) // n_panels          # keep the strip inside the column
     if panel_w > fit:
         panel_w, panel_h = fit, round(fit / aspect)
-    cut = None
-    if args.cut:
+    net = None
+    if args.ckpt:
         from deepussim.render.neural import NeuralRenderer
 
-        cut = NeuralRenderer(args.cut, "cpu")
+        net = NeuralRenderer(args.ckpt)
     slices, panels = {}, {}
     for k in used:
-        sector = cbct_on_us_grid(volume, sweep.poses[k], fan)
-        ct = window(sector, support)
-        slices[k] = ct[box]
+        section = cbct_on_us_grid(volume, sweep.poses[k], fan)
+        slices[k] = section[box]
         if k not in strip_used:
             continue
-        images = [ct, stretch(render_display(sector, support=support), support)]
-        if cut is not None:
-            images.append(stretch(cut(sector), support))
+        physics = render_display(section, fan)
+        images = [section, stretch(physics, support)]
+        if net is not None:
+            images.append(stretch(net(section if args.renderer == "cut" else physics), support))
         images.append(stretch(sweep.seq.images[sweep.frames[k]] / 255.0, support))
         panels[k] = [Image.fromarray((img[box] * 255).astype(np.uint8)).resize((panel_w, panel_h), Image.LANCZOS)
                      .convert("RGB") for img in images]
-    labels = PANEL_LABELS if cut is not None else tuple(x for x in PANEL_LABELS if "CUT" not in x)
+    labels = [PANEL_LABELS[k] for k in shown]
     print(f"{len(used)} recorded frames resliced, {len(panels)} rendered for the panels", flush=True)
 
     # ---- the US plane in the scene: the CBCT where it cuts the body, a thin light outline --------
@@ -273,7 +264,7 @@ def main() -> None:
         return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
 
     # ---- the scene -----------------------------------------------------------------------------
-    mesh = simplified_mesh(args.mesh, args.faces, args.out.parent / ".cache")
+    mesh = outer_surface(args.mesh, args.faces, args.out.parent / ".cache")
     lo, hi = world_bounds(mesh)
     T = T_WORLD_FROM_CBCT
 
