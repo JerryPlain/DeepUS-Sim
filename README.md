@@ -23,9 +23,15 @@ The networks have never seen this sweep. <a href="docs/assets/trailer.mp4">Full 
 
 ---
 
-A network that reads ultrasound has to learn from thousands of images in which somebody has outlined the organs. A cone-beam CT (CBCT) of the same body shows
-those organs in 3D and has to be outlined only once. DeepUS-Sim connects the two: it finds the place of every recorded ultrasound image in the CBCT, and then
-simulates ultrasound from angles that were never recorded, each image with its organ label.
+**Why.** A network that reads ultrasound has to learn from images in which somebody has outlined the organs, and every such image costs a sweep and an expert. A cone-beam CT (CBCT) of the
+same body shows the organs in 3D and has to be outlined only once.
+
+**The question.** Can one CBCT and a few robot sweeps be turned into labelled ultrasound that shows the right anatomy? And how many real labels is it worth?
+
+**The answer.** The anatomy is right: on sweeps that no network has seen, a simulated image agrees with the real one almost as well as two real images of the same place agree with each other.
+It pays off where real labels are scarce. With 4 labelled images, the simulated ones lift the Dice score of a liver segmentation from 0.36 to 0.49; with 80 they add nothing.
+
+DeepUS-Sim finds the place of every recorded ultrasound image in the CBCT, and then simulates ultrasound from angles that were never recorded, each image with its organ label.
 
 1. **Real &rarr; Sim: calibrate.** A robot sweeps an ultrasound probe over a phantom. The recorded images themselves decide how the probe sits on the arm, where the
    phantom lies, and how late the images arrive.
@@ -47,9 +53,29 @@ grey lines: one fixed mask for every image.</sub>
   image from the same pose. Showing the nearest image that was ever recorded, the obvious alternative, reaches 0.37. Two real images of the same place, less than 5 mm apart, reach 0.58.
 - **Calibration matters more than the network.** With a wrong calibration, the very same network (*CUT*) learns almost nothing of the anatomy: 0.06 instead of 0.39.
 - **Physics and learning complement each other.** Physics alone gets 0.35, the network alone 0.39, the network on top of the physics 0.54.
-- **They do not help to find the liver yet.** A segmentation network that learns from 80 real images reaches a Dice of 0.62 on real test images. With 216 simulated images added, it is 0.61: no difference.
-  Simulated images alone give 0.46, and one fixed mask for every image already gets 0.42.
+- **They help to find the liver when real labels are few.** A segmentation network that learns from 4 labelled real images gets worse than one fixed mask for every image (Dice 0.36 against 0.42). With 216
+  simulated images added, it reaches 0.49. From 20 real images on, the difference is too small to tell; with 80 there is none (0.62 without, 0.62 with).
 - **A classifier can still tell them from real ones**, without a mistake. The same classifier also tells one real sweep from another, though less surely (AUC 0.77).
+
+### How many labels are they worth?
+
+<p align="center"><img src="docs/assets/few_labels.png" width="100%" alt="Dice of the liver segmentation over the number of labelled real images, with and without simulated images"/></p>
+
+<sub>Liver segmentation on 81 real images from five sweeps that nothing has learned from. Small dots: ten training runs; both curves of a run learn from the same real images. <b>(a)</b> Two more labelled sweeps are
+set aside to pick the moment to stop, as everywhere on this page. <b>(b)</b> No further labels: every network trains for the same number of steps, and its last state counts.</sub>
+
+| labelled real images | real alone | + 216 simulated | gain, with 95 % interval | without the two extra sweeps: real alone | + 216 simulated | gain, with 95 % interval |
+|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| **4** | 0.36 | **0.49** | **+0.13** &nbsp;[0.06, 0.21] | 0.22 | **0.48** | **+0.25** &nbsp;[0.17, 0.32] |
+| **10** | 0.48 | 0.52 | +0.04 &nbsp;[&minus;0.01, 0.07] | 0.39 | **0.52** | **+0.13** &nbsp;[0.04, 0.17] |
+| **20** | 0.54 | 0.55 | +0.01 &nbsp;[&minus;0.03, 0.04] | 0.47 | **0.55** | **+0.08** &nbsp;[0.02, 0.11] |
+| **40** | 0.57 | 0.58 | +0.01 &nbsp;[&minus;0.02, 0.04] | 0.52 | **0.58** | **+0.06** &nbsp;[0.01, 0.09] |
+| **80** | 0.62 | 0.62 | 0.00 &nbsp;[&minus;0.03, 0.01] | 0.57 | 0.61 | +0.04 &nbsp;[&minus;0.02, 0.06] |
+
+- **Simulated images replace labels, up to a point.** With them, 4 labelled images do as well as 10 without, and as well as 20 when nothing else is labelled.
+- **They also steady the training.** A network that sees only a few real images learns them by heart: which images it got, and when it stops, decide the result. With simulated images, the ten runs lie three to seven
+  times closer together at 4 images, and the last state is as good as the picked one.
+- **They do not replace the variety of real data.** Once there are enough real labels, the network gains nothing more: the images still do not look real, and all of them show the same body.
 
 <details>
 <summary><b>All numbers</b></summary>
@@ -173,6 +199,8 @@ tested on real images of the five held-out sweeps.
   sweeps; the one from ten sweeps alone differs from it by 0.6 mm in the image (median, 1.7 mm at most).
 - **Segmentation.** 40 real training images with the liver and 40 without, drawn anew for each of five runs; 216 of the 250 new views pass the same rules as the real images. Every head trains for 800
   steps, and the moment to stop is chosen on two training sweeps set aside, never on the test images.
+- **Learning curve.** 4, 10, 20, 40 and 80 real images, half of them with the liver, ten runs each. Numbers, runs and both scores were fixed before the first run. The intervals come from a bootstrap over the runs
+  and over the five test sweeps; one of these holds 52 of the 81 images.
 - **The label** is an outline in the CBCT, grown from hand-placed seeds and checked against the real images, not drawn by a clinician. NSD at 3 mm is the fairer score for a label that is projected.
 - **Every renderer was trained once.** The intervals cover images and sweeps, not repeated trainings.
 - **One phantom.** All sweeps show the same anatomy. Nothing here says how the renderers do on another body.
@@ -188,7 +216,7 @@ pip install -e ".[torch,dev]"          # core, calibration, learned renderers, t
 pip install -e ".[sim]"                # optional: Genesis physics (GPU, or CPU via Mesa EGL)
 pip install -e ".[rosbag]"             # optional: read ROS 1 bags without ROS
 pip install "git+https://github.com/facebookresearch/sam2.git"   # optional: segmentation benchmark
-pytest                                 # 60 tests on synthetic data, half a minute on a CPU
+pytest                                 # 63 tests on synthetic data, a minute on a CPU
 ```
 
 Cutting the CBCT, the physics renderer and the evaluation need only NumPy, SciPy and SimpleITK. For clusters, [`apptainer/`](apptainer) packages the GPU stack
@@ -219,7 +247,7 @@ Every step is a script with `--help`; the defaults follow the layout above.
 ```bash
 # 1  Real to Sim: where does every image lie in the CBCT? ------------------------------------------------
 python scripts/extract_rosbags.py data/rosbags/scan*.bag     # bags -> data/sequences/
-python scripts/fit_us_fan.py                                 # -> configs/us_fan.json
+python scripts/fit_us_fan.py                                 # -> data/calibration/us_fan.json, for a new probe
 python scripts/calibrate_rig.py                              # the 13 numbers -> data/calibration/rig.json  (5 min, GPU)
 python scripts/calibrate_rig.py --hold-out scan2 scan5 scan6 scan11 scan14 \
                                 --out data/calibration/rig_fit_on_10.json        # the check on unseen sweeps
@@ -247,6 +275,9 @@ python scripts/render_poses.py --renderer cut --ckpt runs/cut/generator.pt      
 python scripts/build_liver_dataset.py real
 python scripts/build_liver_dataset.py generated --rendered data/rendered/cut/rendered_us.npz --name gen_cut
 python scripts/train_segmentation.py --sam2-ckpt sam2.1_hiera_small.pt --arms A gen_cut             # A: real images only
+python scripts/train_segmentation.py --sam2-ckpt sam2.1_hiera_small.pt --arms A gen_physref --n-real 4 10 20 40 80 \
+                                     --seeds 0 1 2 3 4 5 6 7 8 9 --out runs/seg_few                 # few labels (1 h, GPU)
+python scripts/plot_learning_curve.py                        # -> docs/assets/few_labels.png
 ```
 
 <details>
@@ -296,7 +327,18 @@ python scripts/render_trailer.py --mesh data/cbct/phantom_surface.stl --real-vid
 
 The recorded pose is that of the Franka *hand*, which already lies 103.4 mm in front of the flange and is turned by &minus;45&deg;. From there, the face of the probe lies 81.2 mm further along the beam and
 &minus;3.6 / 8.0 mm to the side, turned by 133.0&deg; about the beam and tilted by &minus;3.5 and &minus;0.9&deg;. The phantom lies where it was measured, moved by 5.7, 1.1 and 3.4 mm and turned by less than
-1.6&deg;. The images are stamped 0.50 s after they were taken. The fan has a radius of 64.7 mm, an opening of 57.1&deg; and a depth of 93.2 mm.
+1.6&deg;. The images are stamped 0.50 s after they were taken. The fan that everything here was made with has a radius of 64.7 mm, an opening of 57.1&deg; and a depth of 93.2 mm.
+
+**This fan is not quite the scanner's.** It was fitted by taking the point where the two sides of the image cross for its centre. Our scanner steers its outer beams outwards, and one side of the probe had no
+contact in the sweep used for the fit, so the centre came out 9 mm beside the true one. `scripts/fit_us_fan.py` now starts from the arc of the transducer's face, which is bright in every image, and finds
+63.2 mm, 63.3&deg; and 101.5 mm.
+
+- *The calibration is not affected.* It measures the mount from the centre of the fan, so the error sits in the mount: with the right centre, the probe is 2.6 and 1.3 mm to the side instead of &minus;3.6 and 8.0.
+- *The physics is not affected either.* Its scan lines are 5&deg; off on average, yet with the right ones the anatomy score hardly moves: 0.345 instead of 0.353, on 145 held-out images inside both outlines.
+- *What is lost is the rim.* The simulated images, the labels and all scores leave out a fifth of the true image, on the left and at the bottom.
+
+The networks were not trained again for this, so `configs/us_fan.json` still holds the fan they know. To switch to the right one, copy `data/calibration/us_fan.json` over it, run `calibrate_rig.py`, paste the
+numbers it prints into `calib/rig.py`, and run every step after it again.
 
 LC2 is only a check here. Fine-tuning every sweep by LC2 raises LC2 further, but pulls the image off the anatomy: the structure score falls in 15 of 15 sweeps.
 </details>
@@ -341,12 +383,13 @@ DeepUS-Sim/
 ├── scripts/               one script per step, see above
 ├── configs/               fan, liver seeds, the first calibration as a control
 ├── slurm/  apptainer/     job templates and container for clusters
-└── tests/                 60 tests on synthetic data
+└── tests/                 63 tests on synthetic data
 ```
 
 ## Limitations
 
 - One phantom, one probe, five test sweeps.
+- The outer left and the lowest centimetre of the images are left out: the outline of the image was fitted a little wrong ([the rig, in numbers](#technical-details)).
 - The physics model casts hardly any shadow behind bone. The gallbladder comes out bright: in the CBCT, its fluid has the grey value of the gel around the organs.
 - Phantom and probe are rigid. Real tissue gives way under the probe and moves with every breath.
 - The recordings hold no contact force; the 5 N of the simulated robot are an assumption.

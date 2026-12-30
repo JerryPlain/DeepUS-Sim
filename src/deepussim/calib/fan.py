@@ -19,9 +19,14 @@ Display <-> probe mapping (shared apex, shared ``(sin, cos)`` split, so no trigo
 
 Fit (on a max-envelope over contact frames, which fills the speckle):
 1. threshold -> largest connected component -> fill holes;
-2. fit straight lines to the left/right edges of the *upper* band only (lower rows curve in
-   along the depth arc); their intersection is the apex;
-3. ``r0`` / ``r1`` along the apex column; ``fov`` from the two edge slopes.
+2. a circle through the arc of the transducer's face, the first bright pixel of every column: its centre is the apex,
+   its radius ``r0``. This arc is bright in every picture;
+3. ``r1`` along the apex column; ``fov`` from the widest angle at which either side shows tissue.
+
+Do not take the point where the two sides cross for the apex, as the first version did. A scanner may steer its outer
+beams outwards, and then they cross somewhere else: 73 px below the true centre on ours, and 55 px beside it when one
+side of the probe has no contact. ``configs/us_fan.json`` still comes from that version, because every network and every
+number of the repository was made with it; the README says what that costs.
 """
 from __future__ import annotations
 
@@ -44,7 +49,7 @@ class FanFit:
     r0_px: float                   # apex -> face arc
     r1_px: float                   # apex -> depth arc
     fov_deg: float                 # full sector angle
-    resid_px: float                # edge-line fit residual
+    resid_px: float                # rms distance of the face from the fitted circle
 
 
 def contact_envelope(images, contact=None) -> np.ndarray:
@@ -57,7 +62,7 @@ def contact_envelope(images, contact=None) -> np.ndarray:
     return imgs.max(axis=0)
 
 
-def fan_mask(image: np.ndarray, threshold: int = 20) -> np.ndarray:
+def fan_mask(image: np.ndarray, threshold: int = 6) -> np.ndarray:
     """Binary sector mask: threshold -> largest connected component -> fill holes."""
     from scipy import ndimage
 
@@ -69,42 +74,76 @@ def fan_mask(image: np.ndarray, threshold: int = 20) -> np.ndarray:
     return ndimage.binary_fill_holes(m)
 
 
-def fit_fan_pixels(image: np.ndarray, threshold: int = 20,
-                   straight_band: tuple[float, float] = (0.08, 0.42)) -> FanFit:
-    """Fit the convex sector of a B-mode frame (or envelope) in pixel units."""
+def _face_arc(top: np.ndarray, tolerance_px: float = 1.5, trials: int = 3000,
+              min_columns: int = 40) -> tuple[float, float, float, float]:
+    """``(centre_x, centre_y, radius, rms)`` of the arc that most columns lie on.
+
+    ``top`` holds the first bright pixel ``(x, y)`` of every column. Many are not on the arc: beside the face a column
+    starts at the side of the sector, and a dark spot under the skin moves its first bright pixel down. So circles
+    through three random columns are tried, the one with the most columns on it wins (the draw is seeded), and least
+    squares over those columns gives the numbers. A circle counts only with a fifth of its columns on either side of its
+    centre: along one straight side of the sector a very large circle would fit as well.
+    """
+    if len(top) < min_columns:
+        raise ValueError("cannot see the face arc")
+    rng = np.random.default_rng(0)
+    a, b, c = (top[rng.integers(0, len(top), trials)] for _ in range(3))
+    (bx, by), (cx, cy) = (b - a).T, (c - a).T
+    det = 2.0 * (bx * cy - by * cx)
+    ok = np.abs(det) > 1e-6
+    a, bx, by, cx, cy, det = a[ok], bx[ok], by[ok], cx[ok], cy[ok], det[ok]
+    bb, cc = bx ** 2 + by ** 2, cx ** 2 + cy ** 2
+    ux, uy = (cy * bb - by * cc) / det, (bx * cc - cx * bb) / det
+    x0, y0, radius = a[:, 0] + ux, a[:, 1] + uy, np.hypot(ux, uy)
+    ok = (radius > 20.0) & (radius < 5000.0) & (y0 < top[:, 1].min())
+    x0, y0, radius = x0[ok, None], y0[ok, None], radius[ok, None]
+    if len(x0) == 0:
+        raise ValueError("cannot see the face arc")
+    on = np.abs(np.hypot(top[:, 0] - x0, top[:, 1] - y0) - radius) <= tolerance_px
+    left, votes = (on & (top[:, 0] < x0)).sum(axis=1), on.sum(axis=1)
+    votes = np.where(np.minimum(left, votes - left) >= 0.2 * votes, votes, 0)
+    k = int(np.argmax(votes))
+    if votes[k] < min_columns:
+        raise ValueError("cannot see the face arc")
+    x, y, r = float(x0[k, 0]), float(y0[k, 0]), float(radius[k, 0])
+    for _ in range(5):
+        p = top[np.abs(np.hypot(top[:, 0] - x, top[:, 1] - y) - r) <= tolerance_px]
+        (x, y, q), *_ = np.linalg.lstsq(np.column_stack([2.0 * p, np.ones(len(p))]), (p ** 2).sum(axis=1), rcond=None)
+        r = math.sqrt(q + x * x + y * y)
+    rms = float(np.sqrt(np.mean((np.hypot(p[:, 0] - x, p[:, 1] - y) - r) ** 2)))
+    return float(x), float(y), r, rms
+
+
+def fit_fan_pixels(image: np.ndarray, threshold: int = 6) -> FanFit:
+    """Fit the convex sector of a B-mode envelope in pixel units.
+
+    Centre and face radius are right on a single frame. The far arc and the angle are only as wide as what has lit up,
+    so give it the envelope of a sweep (:func:`contact_envelope`).
+    """
     m = fan_mask(image, threshold)
     H, W = m.shape
-    rows = np.flatnonzero(m.any(axis=1))
-    if rows.size < 10:
+    if np.count_nonzero(m.any(axis=1)) < 10:
         raise ValueError("no fan detected -- check the threshold")
-    ytop, ybot = int(rows.min()), int(rows.max())
+    columns = np.flatnonzero(m.any(axis=0))
+    first, last = m[:, columns].argmax(axis=0), H - 1 - m[::-1, columns].argmax(axis=0)
+    inside = first > 2                                       # higher up, the frame cuts the arc off
+    ax, ay, r0, rms = _face_arc(np.column_stack([columns, first])[inside].astype(float))
 
-    left, right = {}, {}
+    middle = np.abs(columns - ax) < 0.1 * W
+    if not middle.any():
+        raise ValueError("the middle of the fan is outside the frame -- degenerate fit")
+    r1 = float(np.median(np.hypot(columns[middle] - ax, last[middle] - ay)))
+
+    angles = []
     for y in range(H):
         on = np.flatnonzero(m[y])
         if on.size > 10:
-            left[y], right[y] = int(on.min()), int(on.max())
-
-    lo = ytop + straight_band[0] * (ybot - ytop)
-    hi = ytop + straight_band[1] * (ybot - ytop)
-    ys = np.array([y for y in left if lo <= y <= hi], dtype=float)
-    if ys.size < 5:
-        raise ValueError("too few straight-edge rows to fit")
-    aL, bL = np.polyfit(ys, [left[int(y)] for y in ys], 1)
-    aR, bR = np.polyfit(ys, [right[int(y)] for y in ys], 1)
-    if abs(aL - aR) < 1e-6:
-        raise ValueError("side edges are parallel -- degenerate fit")
-
-    ay = (bR - bL) / (aL - aR)                     # apex = intersection of the two edges
-    ax = aL * ay + bL
-    col = int(round(ax))
-    if not (0 <= col < W) or not m[:, col].any():
-        raise ValueError(f"apex column {col} outside the fan -- degenerate fit")
-    on = np.flatnonzero(m[:, col])
-    fov = abs(math.degrees(math.atan(aR) - math.atan(aL)))
-    resid = float(np.std([left[int(y)] - (aL * y + bL) for y in ys]
-                         + [right[int(y)] - (aR * y + bR) for y in ys]))
-    return FanFit((float(ax), float(ay)), float(on.min() - ay), float(on.max() - ay), fov, resid)
+            ends = [ax - on[0]] if on[0] > 2 else []         # a row that ends at the frame was cut off by it
+            ends += [on[-1] - ax] if on[-1] < W - 3 else []
+            angles += [math.atan2(e, y - ay) for e in ends]
+    if len(angles) < 10:
+        raise ValueError("neither side of the fan is in the frame")
+    return FanFit((ax, ay), r0, r1, 2.0 * math.degrees(np.percentile(angles, 98)), rms)
 
 
 def unwrap_fan(image: np.ndarray, fan: FanFit | UsFan, n_ax: int = 512, n_lat: int = 256,

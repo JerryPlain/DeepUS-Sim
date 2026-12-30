@@ -119,12 +119,12 @@ def dice_loss(logits: torch.Tensor, target: torch.Tensor, eps: float = 1.0) -> t
 
 
 def train_head(features: torch.Tensor, low: torch.Tensor, steps: int, batch: int = 8, lr: float = 1e-3,
-               score=None, every: int = 50) -> SegHead:
+               score=None, every: int = 50) -> tuple[SegHead, SegHead]:
     """Train a new head on encoded frames: BCE + soft Dice, the learning rate falls to zero along a cosine.
 
-    ``score(step, mean loss, head)`` is called every ``every`` steps, and the state with the highest value is
-    returned: on a few frames a head soon learns them by heart. Judge it on frames that are neither trained on nor
-    tested on. Without ``score`` the last state is returned.
+    Returns the best state and the last one. ``score(step, mean loss, head)`` is called every ``every`` steps, and the
+    best state is the one with the highest value: on a few frames a head soon learns them by heart. Judge it on frames
+    that are neither trained on nor tested on. Without ``score`` both are the last state.
     """
     head = SegHead(features.shape[1]).to(features.device)
     opt = torch.optim.AdamW(head.parameters(), lr=lr, weight_decay=1e-4)
@@ -152,9 +152,10 @@ def train_head(features: torch.Tensor, low: torch.Tensor, steps: int, batch: int
             if now > best:
                 best, kept = now, copy.deepcopy(head.state_dict())
             total = 0.0
+    best_head = copy.deepcopy(head)
     if kept is not None:
-        head.load_state_dict(kept)
-    return head.eval()
+        best_head.load_state_dict(kept)
+    return best_head.eval(), head.eval()
 
 
 @torch.no_grad()

@@ -56,7 +56,8 @@ before the session.
 
 ```bash
 python scripts/extract_rosbags.py data/rosbags/*.bag       # images, poses, stamps -> data/sequences
-python scripts/fit_us_fan.py                               # where the fan lies on the display -> configs/us_fan.json
+python scripts/fit_us_fan.py                               # where the fan lies on the display
+cp data/calibration/us_fan.json configs/us_fan.json        # everything after this reads it from there
 python scripts/calibrate_rig.py                            # mount, phantom pose, image delay: minutes on a GPU
 python scripts/check_calibration.py --rig new=data/calibration/rig.json                                # half a minute
 ```

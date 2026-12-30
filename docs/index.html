@@ -14,7 +14,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,300..700;1,8..60,300..700&display=swap" />
     <link rel="stylesheet" href="demo/showcase.css?v=d87dbe57ab" />
-    <link rel="stylesheet" href="demo/demo.css?v=af0fca8688" />
+    <link rel="stylesheet" href="demo/demo.css?v=fdc4765899" />
+    <link rel="stylesheet" href="demo/chart.css?v=38856cb2bd" />
     <script type="importmap">
       {
         "imports": {
@@ -43,7 +44,7 @@
           <div>
             <h1>DeepUS-Sim</h1>
             <p class="hero__line">Ultrasound simulated from one CBCT scan. Drag the probe across the body.</p>
-            <a class="watch" href="#video"><i><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.6v12.8L14 8z" /></svg></i>Watch it explained <span>3:00</span></a>
+            <a class="watch" href="#video"><i><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.6v12.8L14 8z" /></svg></i>Watch it explained <span>2:59</span></a>
           </div>
           <dl class="story">
             <div>
@@ -56,7 +57,7 @@
             </div>
             <div>
               <dt>Outcome</dt>
-              <dd><b>The anatomy is right:</b> on sweeps no network has seen, the simulated images nearly match how well two real ones of the same place agree. But they do not help to find the liver yet.</dd>
+              <dd><b>The anatomy is right:</b> on sweeps no network has seen, the simulated images nearly match how well two real ones of the same place agree. <b>And they save labels:</b> with 4 labelled images, a network finds the liver better with them, with 80 it no longer needs them.</dd>
             </div>
           </dl>
         </div>
@@ -100,7 +101,7 @@
           <h2>The project, explained</h2>
           <p class="part__line">What the problem is, how it is solved, and what comes out of it. With a voice, and with captions.</p>
           <div class="told">
-            <video controls playsinline preload="none" width="1920" height="1080" poster="assets/explained.jpg?v=7202843e" src="assets/explained.mp4?v=7202843e"></video>
+            <video controls playsinline preload="none" width="1920" height="1080" poster="assets/explained.jpg?v=181012e9" src="assets/explained.mp4?v=181012e9"></video>
             <button type="button" aria-label="Play the video"><i><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.6v12.8L14 8z" /></svg></i></button>
           </div>
         </section>
@@ -218,18 +219,17 @@
         </section>
 
         <section class="part" id="liver">
-          <h2>Does it help to find the liver?</h2>
-          <p class="part__line">Not yet. A small network on top of a frozen SAM&nbsp;2 encoder learns to outline the liver, and is tested on 81 real images from the five sweeps that no network has seen.</p>
+          <h2>How many labels are they worth?</h2>
+          <p class="part__line">A small network on top of a frozen SAM&nbsp;2 encoder learns to outline the liver from a few labelled real images, without and with the simulated ones. It is tested on 81 real images from five sweeps that no network has seen.</p>
           <div class="liver">
-            <div class="liver__bars">
-              <p style="--v: 61.9"><span>80 real images</span><b>0.62</b><i></i></p>
-              <p style="--v: 61.5"><span>80 real + 216 simulated images</span><b>0.61</b><i></i></p>
-              <p style="--v: 45.7"><span>216 simulated images only</span><b>0.46</b><i></i></p>
-              <p class="is-floor" style="--v: 42.3"><span>no network: one fixed outline for every image</span><b>0.42</b><i></i></p>
+            <div>
+              <div class="seg" id="labelsRule" role="group" aria-label="When does the training stop?"><button type="button" class="is-on" data-score="dice_last">No other labels</button><button type="button" data-score="dice">Two more sweeps</button></div>
+              <div id="labelsChart"></div>
             </div>
             <div>
-              <p>Dice score: 1 is a perfect outline. Each number is the mean of five training runs. The first two differ by less than the runs do among themselves.</p>
-              <p>A simple classifier still tells the simulated images from the real ones, every single time. <b>The anatomy is right, the look is not there yet.</b></p>
+              <p><b>With 4 labelled images, the simulated ones double the score:</b> from 0.22 to 0.48. As much as 20 labelled images reach alone. If two more labelled sweeps show when to stop, it is 0.36 and 0.49.</p>
+              <p><b>With 80 labelled images, they add little or nothing.</b> A simple classifier still tells them from real ones, every single time: the anatomy is right, the look is not there yet.</p>
+              <p class="fine">Dice score: 1 is a perfect outline. Lines: the mean of ten training runs; shaded: from the worst run to the best.</p>
             </div>
           </div>
         </section>
@@ -283,5 +283,6 @@
     <script type="module" src="demo/app.js?v=8f802f14d3"></script>
     <script type="module" src="demo/told.js?v=1"></script>
     <script type="module" src="demo/compare.js?v=d8b0ee22ca"></script>
+    <script type="module" src="demo/labels.js?v=cbea30e4bf"></script>
   </body>
 </html>

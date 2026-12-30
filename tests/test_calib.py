@@ -75,6 +75,20 @@ def test_fan_fit_recovers_geometry(small_fan):
     assert abs(fit.r1_px - small_fan.r1_px) < 4.0
 
 
+def test_a_dark_side_or_steered_beams_do_not_move_the_fan():
+    """Our scanner's own sector: the sides cross 73 px below the centre of the arcs, and one of them had no contact."""
+    yy, xx = np.mgrid[0:660, 0:880].astype(float)
+    r, side = np.hypot(xx - 439.5, yy + 335.0), np.degrees(np.arctan2(np.abs(xx - 439.5), yy + 262.1))
+    image = np.where((r >= 380.9) & (r <= 991.9) & (side <= 34.6), 60, 0).astype(np.uint8)
+    dark = image.copy()
+    dark[(xx < 330 - 0.35 * yy) & (yy > 25)] = 0
+    for picture in (image, dark):
+        fit = fit_fan_pixels(picture)
+        assert np.allclose(fit.apex_px, (439.5, -335.0), atol=2.0)
+        assert abs(fit.r0_px - 380.9) < 2.0 and abs(fit.r1_px - 991.9) < 2.0
+        assert abs(fit.fov_deg / 2.0 - 31.8) < 0.5                       # seen from the centre, at the bottom
+
+
 def test_display_and_polar_grids_agree(small_fan):
     """The display->probe mapping and the polar grid describe the same physical fan."""
     geom = small_fan.to_probe_geometry(n_ax=50, n_lat=40)

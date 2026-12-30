@@ -30,7 +30,7 @@ ANATOMY = {"nearest recorded picture": ("nearest recorded picture", C["grey"]),
 RENDERERS = [("cut", "CUT", C["ours"]), ("physics", "physics", C["red"]),
              ("physics-refined", "physics-refined", C["green"])]
 SPLITS = {"cut": "gen_cut", "physics": "gen_phys", "physics-refined": "gen_physref"}
-ARMS = [("A", "80 real frames", C["dark"])] + [(SPLITS[key], f"real + {name}", color) for key, name, color in RENDERERS] + \
+ARMS = [("A_n80", "80 real frames", C["dark"])] + [(SPLITS[key] + "_n80", f"real + {name}", color) for key, name, color in RENDERERS] + \
        [(SPLITS[key] + "_only", f"{name} alone", color) for key, name, color in RENDERERS]
 
 
@@ -94,7 +94,7 @@ def main() -> None:
         for i, (arm, _, color) in zip(range(len(rows))[::-1], rows):
             v = np.array([r[key] for r in runs[arm]])
             ax.scatter(v, np.full(len(v), i + lift), s=9, marker=marker, facecolor=color if marker == "o" else "white", edgecolor=color,
-                       lw=0.6, zorder=3, label=label if arm == "A" else None)
+                       lw=0.6, zorder=3, label=label if arm == "A_n80" else None)
             if len(v) > 1:
                 ax.plot([v.mean()] * 2, [i + lift - 0.2, i + lift + 0.2], color=C["dark"], lw=1.1, zorder=4)
     ax.set_yticks(range(len(rows))[::-1], [name for _, name, _ in rows], fontsize=TYPE["tiny"])

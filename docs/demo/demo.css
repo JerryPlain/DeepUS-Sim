@@ -651,11 +651,11 @@
   line-height: 0;
 }
 
-/* ---- the liver: four bars, one measure */
+/* ---- the liver: what the simulated images are worth */
 .liver {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
-  gap: 32px 88px;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+  gap: 32px 56px;
   align-items: center;
   margin-top: 36px;
 }
@@ -669,34 +669,8 @@
   font-weight: 600;
   color: var(--ink);
 }
-.liver__bars {
-  --c: var(--ours);
-}
-.liver__bars p {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 0 20px;
-  color: var(--ink);
-}
-.liver__bars b {
-  font-size: 28px;
-  font-weight: 560;
-  line-height: 1.1;
-  letter-spacing: -0.02em;
-  color: var(--c);
-  font-variant-numeric: lining-nums tabular-nums;
-}
-.liver__bars i {
-  grid-column: 1 / -1;
-  height: 4px;
-  margin-top: 8px;
-  border-radius: 4px;
-  background: linear-gradient(90deg, var(--c) calc(var(--v) * 1%), rgb(255 255 255 / 0.08) 0);
-}
-.liver__bars .is-floor {
-  --c: rgb(255 255 255 / 0.5);
-  color: var(--text);
+.liver .chart {
+  margin-top: 22px;
 }
 
 @media (max-width: 1180px) {

@@ -43,10 +43,33 @@ def test_head_learns_a_mask_and_settles(tmp_path):
         seen.append((step, loss))
         return -loss
 
-    head = train_head(data.features, data.low, steps=40, batch=4, lr=3e-3, every=20, score=score)
+    best, last = train_head(data.features, data.low, steps=40, batch=4, lr=3e-3, every=20, score=score)
     assert [step for step, _ in seen] == [20, 40] and seen[1][1] < seen[0][1]
-    found, truth = predict(head, data.features, masks.shape[1:]), data.masks.astype(bool)
-    assert 2 * (found & truth).sum() / (found.sum() + truth.sum()) > 0.9
+    truth = data.masks.astype(bool)
+    for head in (best, last):
+        found = predict(head, data.features, masks.shape[1:])
+        assert 2 * (found & truth).sum() / (found.sum() + truth.sum()) > 0.9
+
+
+def test_the_best_state_is_kept_and_the_last_one_as_well():
+    torch.manual_seed(0)
+    features, low, states = torch.randn(8, 12, 16, 16), (torch.rand(8, 1, 256, 256) > 0.5).float(), []
+
+    def score(step, loss, head):                                                            # the first state is the best
+        states.append(head.out.weight.detach().clone())
+        return -step
+
+    best, last = train_head(features, low, steps=4, batch=4, every=2, score=score)
+    assert torch.equal(best.out.weight, states[0]) and torch.equal(last.out.weight, states[1])
+    assert not torch.equal(states[0], states[1])
+
+
+def test_fewer_real_frames_are_a_part_of_the_many(tmp_path):
+    masks = np.zeros((40, 8, 8), np.uint8)
+    masks[::2] = 1
+    split(tmp_path, "train", masks, masks)
+    few, many = (limited_indices(tmp_path, n, n, seed=3, val_sweeps=0)[0] for n in (2, 10))
+    assert set(few) < set(many) and len(few) == 4 and sum(masks[i].any() for i in few) == 2
 
 
 def test_floor_is_the_mask_that_ignores_the_picture():
