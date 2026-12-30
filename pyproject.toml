@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "deepussim"
 version = "0.1.0"
-description = "DeepUS-Sim: robotic ultrasound simulation from CBCT, calibrated against real robot sweeps (joint calibration from the images, physics + learned renderers, Genesis physics)."
+description = "Simulates ultrasound images with organ labels from one CBCT scan. The simulation is calibrated on real robot sweeps and tested on sweeps that were not used for training."
 readme = "README.md"
 license = "MIT"
 authors = [{name = "Shijie Zhou"}]

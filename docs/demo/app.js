@@ -354,7 +354,7 @@ function run(meta, volume, surface, organBytes) {
     ["freq", "Frequency", 2, 10, 0.1, "MHz"],
     ["atten", "Attenuation", 0, 1.2, 0.01, "dB/cm/MHz"],
     ["tgc", "Depth gain", 0, 6, 0.05, "dB/cm"],
-    ["reflect", "Interfaces", 0, 6, 0.1, ""],
+    ["reflect", "Reflection", 0, 6, 0.1, ""],
     ["shadow", "Shadowing", 0, 3, 0.05, ""],
     ["speckle", "Speckle", 0, 5, 0.1, "dB"],
     ["gain", "Gain", -20, 20, 0.5, "dB"],
@@ -403,7 +403,7 @@ function run(meta, volume, surface, organBytes) {
     if (dirty && !busy) ask();
 
     const out = Math.abs(state.across) > lim.across + 0.5 || Math.abs(state.along) > lim.along + 0.5;
-    const text = `Tilted ${Math.abs(Math.round(state.across))}&deg; across, ${Math.abs(Math.round(state.along))}&deg; along: ${out ? "<em>beyond the generated views, not checked against real ultrasound</em>" : "within the range of the generated views"}`;
+    const text = `Tilted ${Math.abs(Math.round(state.across))}&deg; across, ${Math.abs(Math.round(state.along))}&deg; along. ${out ? "<em>This is beyond the range of the simulated views and has not been checked against real ultrasound.</em>" : "This is within the range of the simulated views."}`;
     if (text !== shown) {
       shown = text;
       $("read").innerHTML = text;

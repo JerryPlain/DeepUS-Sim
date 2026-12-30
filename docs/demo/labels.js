@@ -8,12 +8,12 @@ const mean = (a) => a.reduce((s, v) => s + v, 0) / a.length;
 const ARMS = [["real", "real images alone", "#ffffff"], ["with_simulated", "with 216 simulated images", "var(--ours)"]];
 
 const spec = (score) => ({
-  label: "Dice score of the liver on real test images, over the number of labelled real images. With simulated images the curve starts higher; with 80 labelled images both meet.",
-  x: { log: true, from: 3.6, to: 88, ticks: data.numbers.map((n) => [n, String(n)]), title: "labelled real images to learn from" },
+  label: "Dice score of the liver segmentation on real test images over the number of labelled real images. The curve with simulated images starts higher, and the difference becomes smaller with more labelled images.",
+  x: { log: true, from: 3.6, to: 88, ticks: data.numbers.map((n) => [n, String(n)]), title: "labelled real images" },
   y: { from: 0.05, to: 0.7, ticks: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6].map((v) => [v, v.toFixed(1)]) },
   start: 4,
   lines: ARMS.map(([key, name, color]) => ({ name, color, points: data.scores[score].map((r) => [r.n_real, mean(r[key]), Math.min(...r[key]), Math.max(...r[key])]) })),
-  flat: [{ name: "one fixed outline, no network", color: "rgb(255 255 255 / 0.42)", y: data.floor.dice_pos }],
+  flat: [{ name: "one fixed mask for every image", color: "rgb(255 255 255 / 0.42)", y: data.floor.dice_pos }],
 });
 const draw = lineChart(host, spec("dice_last"));
 seg.onclick = ({ target }) => {

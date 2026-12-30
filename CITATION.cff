@@ -8,7 +8,7 @@ authors:
 repository-code: "https://github.com/JerryPlain/DeepUS-Sim"
 license: MIT
 date-released: 2026-12-02
-abstract: "DeepUS-Sim calibrates robot-collected ultrasound sweeps to the CBCT of a phantom, renders new labelled ultrasound views from the CBCT with physics-based and learned renderers, and tests whether they help liver segmentation on real scans."
+abstract: "DeepUS-Sim simulates ultrasound images with organ labels from a cone-beam CT (CBCT) of a phantom. It calibrates the geometry on real robot sweeps, converts slices of the CBCT into ultrasound images with a physics model and a neural network, and creates new views by tilting the probe. The images are compared with real ones on sweeps that were not used for training, and they are tested as training data for a liver segmentation."
 keywords:
   - "robotic ultrasound"
   - "ultrasound simulation"
