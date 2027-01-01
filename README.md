@@ -32,9 +32,9 @@ abdomen (a *phantom*), which was scanned once with a cone-beam CT (CBCT) and in 
 probe on a robot arm. From both scans, DeepUS-Sim learns what ultrasound looks like. It can then simulate images for probe
 positions that were never recorded.
 
-- **The simulated images show the right anatomy.** On five sweeps that were kept out of the training, the images of the best
+- The simulated images show the right anatomy. On five sweeps that were kept out of the training, the images of the best
   method agree with the real ones almost as well as two real images of the same place agree with each other.
-- **They help when few labels are available.** With four labelled real images, adding simulated ones raises the Dice score of a
+- They help when few labels are available. With four labelled real images, adding simulated ones raises the Dice score of a
   liver segmentation from 0.36 to 0.49 on average. (Dice measures the overlap with the correct outline, and 1 is perfect.)
   With 80 labelled images, there was no measurable improvement.
 
@@ -170,10 +170,10 @@ identical images and about 0 for images of different places. The table shows it 
 | **physics-refined** | **0.54** | 0.46 to 0.60 |
 | second real image of the same place, less than 5 mm away | 0.58 | |
 
-- **Measuring the echo matters.** It raises the physics model from 0.04 to 0.35.
-- **The network needs matching pairs.** Without the loss on pairs, or with a wrong calibration, CUT learns almost nothing about the
+- Measuring the echo raises the value of the physics model from 0.04 to 0.35.
+- The network needs matching pairs. Without the loss on pairs, or with a wrong calibration, CUT learns almost nothing about the
   anatomy.
-- **Both together are best.** A simulator should be better than the simplest alternative, which is to show the nearest image from
+- Physics model and network together give the best value. A simulator should be better than the simplest alternative, which is to show the nearest image from
   another sweep. Physics-refined exceeds this alternative by 0.17 on the same images (95 % interval 0.06 to 0.29), although the two
   are about equal on one of the five sweeps. Its value is close to the 0.58 that two real images of the same place reach.
 
