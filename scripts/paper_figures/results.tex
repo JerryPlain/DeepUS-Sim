@@ -1,0 +1,50 @@
+% DeepUS-Sim, the results: calibration, simulated images of unseen sweeps, their similarity to real ones, and the liver segmentation.
+\input{paper.tex}
+\input{look.tex}
+\input{numbers.tex}
+\definecolor{sun}{HTML}{F2A52B}
+\newcommand{\fan}[3]{\node[anchor=south west] at (#1) {\includegraphics[width=#2]{pictures/#3.png}};}
+\begin{document}
+\begin{paperfigure}
+\useasboundingbox (0,-0.1) rectangle (17.8,9.55);
+% ------------------------------------------------------------------ the calibration
+\node[title] at (0,9.25) {(a) Calibration: what stands out in the CBCT, drawn on the ultrasound image};
+\foreach \x/\name/\round/\score in {0/First/1/0.12, 2.75/Middle/13/0.22, 5.5/Last/26/0.32} {
+  \fan{\x,7.1}{2.6cm}{us} \begin{scope}[shift={(\x,7.1)}, x=2.6cm, y=2.6cm] \draw[sun, line width=0.65pt] \csname outline\name\endcsname; \end{scope}
+  \node[word] at (\x+1.3,6.75) {round \round, score \score};}
+\begin{scope}[shift={(9.75,7.1)}, x=0.296cm, y=0.0092cm]
+  \foreach \x/\y in \guessRest \fill[black!22] (\x,\y) circle[radius=0.16mm]; \foreach \x/\y in \guessBest \fill[blue] (\x,\y) circle[radius=0.2mm];
+  \draw[axis] (0.3,190) -- (0.3,0) -- (26.9,0); \foreach \y in {0,60,120,180} {\draw[axis] (0.3,\y) -- ++(-0.25,0); \node[tick, anchor=east] at (-0.15,\y) {\y°};}
+  \foreach \x/\t in {1/round 1,13/13,26/26} {\draw[axis] (\x,0) -- ++(0,-7); \node[tick, anchor=base] at (\x,-38) {\t};}
+  \node[left word] at (1.0,176) {turn of the probe about its beam,}; \node[left word] at (1.0,145) {\textcolor{blue}{best 24} of 192 guesses};
+\end{scope}
+% ------------------------------------------------------------------ the images
+\node[title] at (0,6.0) {(b) The middle image of four test sweeps};
+\foreach \c/\what/\name in {0/cbct/CBCT slice, 1/physics/physics, 2/network/network, 3/refined/both, 4/real/recorded} {
+  \node[word] at ({0.95+1.95*\c},5.58) {\name};
+  \foreach \r/\s in {0/scan2, 1/scan5, 2/scan6, 3/scan14} {\fan{1.95*\c,4.12-1.38*\r}{1.9cm}{r_\s_\what}}}
+% ------------------------------------------------------------------ the similarity
+\node[title] at (10.4,6.0) {(c) Similarity to the recorded image};
+\begin{scope}[shift={(14.25,3.55)}, x=4.6cm, y=0.4cm]
+  \draw[dotted help, line width=0.6pt] (0.58,-0.6) -- (0.58,4.95); \node[left word, font=\ticks, align=left] at (0.6,4.4) {two real}; \node[left word, font=\ticks] at (0.6,3.65) {images};
+  \newcommand{\dotrow}[5]{\draw[line, line width=0.35pt] (-0.13,#1) -- (0.72,#1); \node[anchor=base west] at ({(10.4-14.25)/4.6},{#1-0.2}) {#3};
+    \draw[#2, line width=1.2pt] (#5,{#1-0.32}) -- (#5,{#1+0.32}); \foreach \x in #4 \fill[#2, opacity=0.75] (\x,#1) circle[radius=0.45mm];}
+  \dotrow{4}{soft}{nearest training image}{\dotsNearest}{\meanNearest} \dotrow{3}{soft}{physics, denser is brighter}{\dotsGuess}{\meanGuess} \dotrow{2}{blue}{physics, measured echo}{\dotsPhysics}{\meanPhysics}
+  \dotrow{1}{blue}{network}{\dotsCut}{\meanCut} \dotrow{0}{blue}{both}{\dotsRefined}{\meanRefined}
+  \draw[axis] (-0.13,-0.7) -- (0.72,-0.7); \foreach \x in {0,0.2,0.4,0.6} {\draw[axis] (\x,-0.7) -- ++(0,-0.13); \node[tick, anchor=base] at (\x,-1.4) {\x};}
+\end{scope}
+\node[left word, soft] at (10.4,2.99) {\ticks anatomy correlation};
+% ------------------------------------------------------------------ the segmentation
+\node[title] at (10.4,2.45) {(d) Liver Dice over the number of labelled real images};
+\begin{scope}[shift={(11.05,0.35)}, x=1.3cm, y=3.5cm]
+  \draw[axis] (-0.1,0.55) -- (-0.1,0) -- (5.0,0); \foreach \y in {0.2,0.4,0.6} {\draw[axis] (-0.1,{\y-0.15}) -- ++(-0.05,0); \node[tick, anchor=east] at (-0.19,{\y-0.15}) {\y};}
+  \newcommand{\dicepair}[6]{\node[tick, anchor=base] at ({#1+0.35},-0.1) {#2};
+    \foreach \y in #3 \fill[soft, opacity=0.6] ({#1+0.2},{\y-0.15}) circle[radius=0.4mm]; \foreach \y in #5 \fill[blue, opacity=0.75] ({#1+0.5},{\y-0.15}) circle[radius=0.4mm];
+    \draw[soft, line width=1.2pt] ({#1+0.09},{#4-0.15}) -- ++(0.22,0); \draw[blue, line width=1.2pt] ({#1+0.39},{#6-0.15}) -- ++(0.22,0);}
+  \dicepair{0}{4}{\diceRealFour}{\diceRealFourMean}{\diceBothFour}{\diceBothFourMean} \dicepair{1}{10}{\diceRealTen}{\diceRealTenMean}{\diceBothTen}{\diceBothTenMean}
+  \dicepair{2}{20}{\diceRealTwenty}{\diceRealTwentyMean}{\diceBothTwenty}{\diceBothTwentyMean} \dicepair{3}{40}{\diceRealForty}{\diceRealFortyMean}{\diceBothForty}{\diceBothFortyMean}
+  \dicepair{4}{80}{\diceRealEighty}{\diceRealEightyMean}{\diceBothEighty}{\diceBothEightyMean}
+  \fill[soft] (1.75,0.14) circle[radius=0.45mm]; \node[left word, soft] at (1.84,0.115) {only labelled real images}; \fill[blue] (1.75,0.04) circle[radius=0.45mm]; \node[left word, blue] at (1.84,0.015) {with simulated images};
+\end{scope}
+\end{paperfigure}
+\end{document}

@@ -106,6 +106,8 @@ training takes 12,000 steps with batches of two images, and the last weights are
 
 ## New views
 
+<p align="center"><img src="assets/scaleup.png" width="100%" alt="A real image, six tilted planes through its contact point in the CBCT, and four simulated views with their liver labels"/></p>
+
 For each of the ten training sweeps, 16 poses are tilted to the side by 8, 16 or 24&deg; in both directions, and each of
 these tilts is combined with 12&deg; forwards, 12&deg; backwards or neither. This gives 2,880 views, of which 2,545 lie at
 least 90 % inside the CBCT. Poses of one sweep with the same tilt form a tilted sweep. The 16 tilted sweeps whose angles

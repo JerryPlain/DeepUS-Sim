@@ -86,7 +86,12 @@ from similar places. Only what lies above this score has been learned from the i
 
 ### Learning curve
 
-The curve in the [README](../README.md#liver-segmentation) shows the Dice score for 4, 10, 20, 40 and 80 real images, half
+<p align="center"><img src="assets/few_labels.png" width="100%" alt="Dice score of the liver segmentation over the number of labelled real images, with and without simulated images"/></p>
+
+<sub>Dice score on the test images. The small dots are ten training runs, and both curves of a run use the same real images. The
+numbers are in the table in the [README](../README.md#liver-segmentation).</sub>
+
+The curve shows the Dice score for 4, 10, 20, 40 and 80 real images, half
 of them with the liver, with ten training runs each. In part (a), the moment to stop is chosen on two more labelled
 sweeps, as described above. In part (b), every network is trained for the same number of steps, and its last state is tested. The
 numbers of images, the number of runs and both scores were fixed before the first run.
@@ -132,12 +137,10 @@ python scripts/eval_physics_realism.py $GEN
 python scripts/eval_c2st.py --sam2-ckpt sam2.1_hiera_small.pt $GEN
 python scripts/eval_novel_views.py --rendered data/rendered/physics-refined/rendered_us.npz --out figures/novel_eval/physics-refined
 
-# figures and animations of the README (vector PDF and PNG)
-python scripts/plot_pipeline.py --cut runs/cut/generator.pt
-python scripts/plot_overview.py --cut runs/cut/generator.pt
-python scripts/plot_renderers.py --cut runs/cut/generator.pt
-python scripts/plot_scaleup.py
-python scripts/plot_results.py
+# figures (vector PDF and PNG) and animation
+python scripts/paper_figures/draw.py         # the two large figures of the README, needs lualatex and PyMuPDF
+python scripts/plot_learning_curve.py        # the learning curve on this page
+python scripts/plot_scaleup.py               # the tilted views in docs/technical_details.md
 python scripts/render_trailer.py --mesh data/cbct/phantom_surface.stl --real-video robot.mov \
     --ckpt runs/physics_refined/generator.pt --fps 60 --out docs/assets/trailer          # --scale 2: 4K
 ```

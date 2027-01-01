@@ -1,0 +1,90 @@
+% DeepUS-Sim, the method: two real scans are aligned, the CBCT is turned into ultrasound, and new labelled views train a network.
+\input{paper.tex}
+\input{look.tex}
+\input{numbers.tex}
+\definecolor{sun}{HTML}{F2A52B}
+\newcommand{\T}[2]{{}^{#1}T_{#2}}
+\newcommand{\vertex}[2]{\filldraw[draw=white, line width=0.5pt, fill=sun] #1 circle[radius=#2];}
+\newcommand{\frameat}[5]{\begin{scope}[line width=1.1pt, >={Stealth[length=1.4mm, width=1.2mm]}]
+  \foreach \tip/\shade in {#3/green,#2/red,#4/blue} {\draw[white, line width=2pt] #1 -- \tip; \draw[\shade, ->] #1 -- \tip;} \fill[ink] #1 circle[radius=0.48mm];\end{scope}}
+\newcommand{\fan}[4]{\node[anchor=south west] (#4) at (#1) {\includegraphics[width=#2]{pictures/#3.png}};}
+\newcommand{\labelled}[5]{\fan{#1,#2}{#3}{#4}{x} \begin{scope}[shift={(#1,#2)}, x=#3, y=#3] \draw[sun, line width=0.6pt] #5; \end{scope}}
+\begin{document}
+\begin{paperfigure}
+\useasboundingbox (0,-0.2) rectangle (17.8,13.35);
+\fill[cool, region] (0,7.05) rectangle (17.8,13.35); \fill[warm, region] (0,3.3) rectangle (17.8,6.9); \fill[mint, region] (0,-0.2) rectangle (17.8,3.15);
+% ================================================================== (a) the two scans
+\node[title] at (0.25,12.93) {(a) Aligning two real scans of one phantom}; \frozenkey{14.2}{12.93} \trainedkey{15.95}{12.93}
+\begin{scope}[shift={(0.1,8.72)}, x=3.75cm, y=3.75cm]
+  \node[anchor=south west] at (0,0) {\includegraphics[width=3.75cm]{pictures/ring.png}};
+  \frameat{\atRingCbctO}{\atRingCbctX}{\atRingCbctY}{\atRingCbctZ}{} \path \atRingCbctX coordinate (ringc) \atRingCbctO coordinate (rc);
+\end{scope}
+\begin{scope}[shift={(3.95,8.72)}, x=4.2cm, y=4.2cm]
+  \node[anchor=south west] at (0,0) {\includegraphics[width=4.2cm]{pictures/arm.png}};
+  \path \atArmHandO coordinate (Ho) \atArmBaseO coordinate (Bo) \atArmCbctO coordinate (Co);
+  \draw[wire, line width=0.8pt, shorten <=1mm, shorten >=1mm] (Ho) to[bend left=16] coordinate[pos=0.5] (HB) (Bo);
+  \draw[wire, draw=blue, line width=0.8pt, shorten <=1mm, shorten >=1mm] (Bo) to[bend left=26] coordinate[pos=0.5] (BC) (Co);
+  \frameat{\atArmBaseO}{\atArmBaseX}{\atArmBaseY}{\atArmBaseZ}{} \frameat{\atArmHandO}{\atArmHandX}{\atArmHandY}{\atArmHandZ}{} \frameat{\atArmCbctO}{\atArmCbctX}{\atArmCbctY}{\atArmCbctZ}{}
+  \path \atArmHandX coordinate (armhand) \atArmBaseX coordinate (base) \atArmCbctX coordinate (cbct);
+\end{scope}
+\begin{scope}[shift={(8.3,8.72)}, x=3.75cm, y=3.75cm]
+  \node[anchor=south west] at (0,0) {\includegraphics[width=3.75cm]{pictures/near.png}};
+  \path \spotNear coordinate (spotnear) \atNearHandX coordinate (hand) \atNearProbeX coordinate (probe) \atNearHandO coordinate (ho) \atNearProbeO coordinate (po);
+  \draw[wire, draw=blue, line width=0.8pt, shorten <=1mm, shorten >=1mm] (po) to[bend right=95, looseness=1.9] coordinate[pos=0.72] (PH) (ho);
+  \frameat{\atNearHandO}{\atNearHandX}{\atNearHandY}{\atNearHandZ}{} \frameat{\atNearProbeO}{\atNearProbeX}{\atNearProbeY}{\atNearProbeZ}{}
+\end{scope}
+\fan{12.3,10.78}{2.65cm}{us}{us} \fan{12.3,8.72}{2.65cm}{ct}{ct}
+\begin{scope}[shift={(12.3,10.78)}, x=2.65cm, y=2.65cm] \path \pixel coordinate (pixel) (0.1,0.33) coordinate (edge); \end{scope}
+\begin{scope}[shift={(12.3,8.72)}, x=2.65cm, y=2.65cm] \path \pixel coordinate (voxel); \end{scope}
+\draw[wire, line width=0.8pt] (edge) to[bend right=14] coordinate[pos=0.45] (IP) ($(probe)+(0.42,0.06)$);
+\vertex{(pixel)}{0.8mm} \vertex{(spotnear)}{0.7mm} \vertex{(voxel)}{0.8mm}
+\node[anchor=east, inner sep=1.3pt] at (ringc) {$C$}; \node[anchor=east, inner sep=1.3pt] at (hand) {$H$}; \node[anchor=west, inner sep=1.3pt] at (probe) {$P$};
+\node[anchor=east, inner sep=1.3pt] at (armhand) {$H$}; \node[anchor=east, inner sep=1.3pt] at (base) {$B$}; \node[anchor=east, inner sep=1.3pt] at (cbct) {$C$};
+\node[anchor=south west, inner sep=1.5pt] at (HB) {$\T{B}{H}$}; \node[anchor=north, inner sep=5pt, text=blue] at ($(BC)+(0.05,0)$) {$\T{C}{B}$}; \node[anchor=south west, inner sep=1pt, text=blue] at (PH) {$\T{H}{P}$}; \node[anchor=south east, inner sep=1.5pt] at ($(IP)+(0,0.05)$) {$\T{P}{I}$};
+\node[left word] at (0.25,12.52) {CBCT machine}; \node[word] at (2.3,11.45) {phantom}; \draw[leader] (2.28,11.35) -- ($(rc)+(0.08,0.15)$);
+\node[word] at (4.75,12.3) {robot}; \draw[leader] (4.85,12.2) -- (5.1,11.98); \node[word] at (8.75,11.95) {probe}; \draw[leader] (9.05,11.95) -- (9.85,11.55);
+% the calibration compares the two pictures
+\node[left word] at (15.1,12.35) {ultrasound image $I$}; \node[left word] at (15.1,8.95) {CBCT slice $g$};
+\filldraw[formula] (15.2,9.95) rectangle (17.6,11.55); \node[word] at (16.4,11.18) {calibration}; \node[word] at (16.4,10.72) {$\max_\theta\,\frac1{15}\sum\nolimits_s$}; \node[word] at (16.4,10.22) {$\tight\mathrm{corr}(D_s,C_s(\theta))$};
+\draw[wire] (14.85,11.3) -- (15.17,11.1); \draw[wire] (14.85,10.1) -- (15.17,10.4);
+% the five sets of coordinates
+\foreach \x/\who/\what in {1.35/CBCT $C$/{(−12.5, 23.7, −42.4) mm}, 4.75/robot base $B$/{(538.9, 314.2, 294.8) mm}, 8.4/hand $H$/{(−18.3, 17.1, 156.3) mm}, 11.6/probe $P$/{(17.8, 0.0, 74.9) mm}, 14.55/image $I$/{(602, 493) pixels}} {
+  \node[word] at (\x,8.17) {\who}; \node[word, soft, font=\ticks] at (\x,7.72) {\what};}
+\foreach \l/\r/\t/\how/\shade in {2.1/3.85/\T{C}{B}/fitted/blue, 5.7/7.75/\T{B}{H}(t-\delta)/recorded/ink, 9.05/10.95/\T{H}{P}/fitted/blue, 12.25/13.85/\T{P}{I}/fan shape/ink} {
+  \draw[wire, draw=\shade] (\r,8.25) -- (\l,8.25); \node[word, text=\shade] at ({(\l+\r)/2},8.4) {$\t$}; \node[word, text=\shade] at ({(\l+\r)/2},7.97) {\how};}
+\draw[wire, draw=blue, -] (17.2,9.95) -- (17.2,7.33) -- (2.98,7.33); \foreach \x in {2.98,6.73,10.0} \draw[wire, draw=blue] (\x,7.33) -- (\x,7.87);
+\node[left word, blue] at (11.0,7.42) {13 numbers $\theta=(\T{H}{P},\,\T{C}{B},\,\delta)$ for all 15 sweeps};
+% ================================================================== (b) the simulated image
+\node[title] at (0.25,6.48) {(b) Ultrasound from the CBCT slice};
+\fan{0.2,4.55}{1.6cm}{ct}{ctsmall} \node[word] at (1.0,4.2) {CBCT slice $g$}; \draw[wire] (1.83,5.1) -- (2.2,5.1);
+\filldraw[sheet] (2.25,3.5) rectangle (9.75,6.2);
+\node[left word] at (2.42,5.9) {physics model\enspace $I_0=\log\big[(3R+E(g))\cdot A\cdot S\big]$};
+\foreach \x/\name/\what in {2.85/term_r/{borders $R$}, 4.6/term_e/{echo $E(g)$}, 6.45/term_a/{absorption $A$}, 8.2/term_s/{speckle $S$}} {\fan{\x,4.72}{1.4cm}{\name}{t} \node[word] at (\x+0.7,4.5) {\what};}
+\node[word] at (2.66,5.05) {$3$}; \node[word] at (4.43,5.05) {$+$}; \node[word] at (6.24,5.05) {$\cdot$}; \node[word] at (8.03,5.05) {$\cdot$};
+\begin{scope}[shift={(4.3,4.36)}, x=2.5cm, y=0.068cm]
+  \draw[axis] (0.1,0.6) -- (0.1,-10.8) -- (0.95,-10.8); \draw[dotted help, line width=0.55pt] (0.15,-10) -- (0.92,-0.3); \draw[blue, curve, line width=0.9pt] plot coordinates {\echoCurve};
+\end{scope}
+\node[right word] at (4.45,3.95) {echo}; \node[right word] at (4.45,3.64) {over $g$}; \node[left word, blue] at (6.85,3.95) {measured on real sweeps}; \node[left word, soft] at (6.85,3.64) {usual: denser is brighter};
+\draw[wire] (9.75,5.1) -- (10.1,5.1); \fan{10.1,4.55}{1.6cm}{physics}{i0} \node[word] at (10.9,4.2) {$I_0$}; \draw[wire] (11.72,5.1) -- (12.08,5.1);
+\waist{12.1}{13.15}{5.1}{0.68}{0.4} \node[word] at (12.625,5.02) {$G$}; \draw[wire] (13.17,5.1) -- (13.5,5.1);
+\fan{13.45,4.55}{1.6cm}{refined}{fake} \node[word] at (14.25,4.2) {simulated $\hat I$}; \fan{16.0,4.55}{1.6cm}{us}{realone} \node[word] at (16.8,4.2) {recorded $I$};
+\draw[wire, <->] (15.12,5.1) -- (16.0,5.1); \node[word] at (15.56,5.24) {$\mathcal{L}$};
+\node[word] at (15.0,3.66) {$\tight\mathcal{L}=\mathcal{L}_{\mathrm{GAN}}+\mathcal{L}_{\mathrm{NCE}}+10\,\lVert k*\hat I-k*I\rVert_1$};
+% ================================================================== (c) new views
+\node[title] at (0.25,2.73) {(c) New labelled views, and training with them};
+\begin{scope}[shift={(0,-0.2)}]
+\node[anchor=south west] at (0.1,0.05) {\includegraphics[width=2.5cm]{pictures/tilt.png}};
+\node[left word] at (2.75,1.95) {probe tilted at a}; \node[left word] at (2.75,1.6) {recorded contact};
+\draw[wire] (2.75,1.15) -- (3.5,1.15); \filldraw[formula] (3.55,0.75) rectangle (4.75,1.5); \node[word] at (4.15,1.18) {slice $g'$,}; \node[word] at (4.15,0.87) {as in (b)};
+\draw[wire] (4.75,1.15) -- (5.15,1.15);
+\labelled{5.2}{1.22}{1.5cm}{new_0}{\liverNewa} \labelled{6.75}{1.22}{1.5cm}{new_1}{\liverNewb} \labelled{5.2}{0.12}{1.5cm}{new_2}{\liverNewc} \labelled{6.75}{0.12}{1.5cm}{new_3}{\liverNewd}
+\node[left word] at (5.25,2.42) {216 simulated images};
+\node[word] at (8.55,1.05) {$+$}; \labelled{8.85}{0.62}{1.5cm}{old}{\liverOld} \node[word] at (9.6,2.42) {4 to 80 real images}; 
+\draw[wire] (10.45,1.15) -- (10.9,1.15);
+\net{10.95}{12.2}{1.15}{0.8}{0.55}{ice}{iceline} \node[word] at (11.575,1.18) {SAM 2}; \snow{11.575,0.93}{0.12} \draw[wire] (12.22,1.15) -- (12.6,1.15);
+\filldraw[fill=learn, draw=learnline, line width=0.6pt, rounded corners=0.35mm] (12.62,0.7) rectangle (13.5,1.6); \node[word] at (13.06,1.07) {head};
+\draw[wire] (13.52,1.15) -- (13.95,1.15); \node[left word] at (14.05,1.3) {liver mask, scored on}; \node[left word] at (14.05,0.95) {81 images of 5 other real sweeps};
+\node[left word, sun!80!black] at (10.95,2.42) {labels: the liver, outlined once in the CBCT};
+\end{scope}
+\end{paperfigure}
+\end{document}

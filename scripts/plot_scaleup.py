@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""The scale-up figure of the README: why calibrated real frames let the simulator multiply data.
+"""The scale-up figure of docs/technical_details.md: why calibrated real frames let the simulator multiply data.
 
     1 one real frame of a training sweep: the US image and its pose in the CBCT
     2 the same contact point in the simulator, as a cross-section through the CBCT across the probe:
